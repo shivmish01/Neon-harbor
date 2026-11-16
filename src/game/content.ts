@@ -113,6 +113,18 @@ export interface WorldArch {
   mass?: number // 0..1 — how much of its lot each building covers (1 = tight canyon, low = wide avenue)
   flyover?: { lane: number; a0: number; a1: number; h: number; rail: boolean } // driveable elevated deck: lane index, along-range, deck height, edge rails?
   facadeKind?: 'brick' | 'stone' | 'concrete' | 'plaster' | 'stucco' | 'panel'
+  /** Own wall light — when set, the zone facade texture becomes the emissive
+      source too, so masonry stays its real colour at night instead of being
+      washed out by the shared baked colormap (stone stays stone). */
+  wallEmissive?: number
+  /** Optional glass tower pack — the tallest blocks wear curtain wall instead
+      of the city's masonry, so one skyline can mix stone low-rise with glass
+      high-rise (Shanghai: Bund granite below, Pudong towers above). */
+  facadeGlass?: { base: number; accent: number }
+  /** Own massing kit — when set, this city does NOT reuse the shared city
+      box models. 'shanghai' builds stone terraces with tiled hip roofs,
+      art-deco stepped towers with vertical fins, and glass curtain towers. */
+  buildingStyle?: 'shanghai'
   /** Facade paint — base wall color + accent trim, baked into the weathered
       texture so every city's walls read as a DIFFERENT material at a glance
       (slate Harbor, red-brick London, cream Paris, stone Beijing, ochre
@@ -149,6 +161,8 @@ export const WORLD_ZONES: WorldZone[] = [
     arch: { roof: 'parapet', cap: 0x2b2735, capGlow: 0xff6aa7, glassStrips: true, antennas: true, mass: 0.9, flyover: { lane: 5, a0: -130, a1: 130, h: 7.5, rail: true }, neonDensity: 1.5, neonPalette: [0xff6aa7, 0x22d3ee, 0xfde047, 0xa78bfa], winOffset: 59, people: ['#e8e8f0', '#14161c', '#3b4a63', '#565d6a'], traffic: ['taxi', 'sedan', 'sedan', 'hatch', 'van', 'taxi'], trafficColors: { taxi: [0xf59e0b], sedan: [0xe8e8f0, 0x14161c, 0x8a93a6, 0x3a3f4a], hatch: [0x9b8ac4, 0x565d6a, 0xc9cdd6], van: [0x8a93a6, 0x565d6a] }, trafficCount: 20, heightProfile: { base: 1.15, spread: 0.2, towerChance: 0.35, towerScale: 1.6 }, fog: '#140a14', fogDensity: 0.0056, laneCol: 0x4a3d52, walkCol: 0x1e1726, furniture: 'vending', headgear: 'cap', facadeKind: 'panel', facadeBase: 0x9aa0b2, facadeAccent: 0xff6aa7, garment: 'backpack', hour: 'night' } },
   { id: 'newyork', name: 'New York',tag: 'Steel canyons, yellow cabs, lights that never sleep', landmark: 'Empire State', unlockLevel: 7, facade: '#26354a', litWarm: 0.35, trim: 0x6ea8ff, mood: [0.4, 0.58, 1.0],   win: ['#ffe0a0', '#9fd4ff'], sign: ['TIMES SQ', 'BROADWAY', 'NYPD'], road: '#10141d',
     arch: { roof: 'parapet', cap: 0x1b2433, capGlow: 0x6ea8ff, glassStrips: true, setbacks: true, mass: 0.9, flyover: { lane: 4, a0: -150, a1: 150, h: 8, rail: true }, neonDensity: 0.7, neonPalette: [0x6ea8ff, 0xff4d6d, 0xfde047, 0x22d3ee], winOffset: 71, people: ['#8a93a6', '#3b4a63', '#14161c', '#f59e0b'], traffic: ['taxi', 'sedan', 'sedan', 'van', 'sport', 'taxi', 'sedan'], trafficColors: { taxi: [0xf59e0b], sedan: [0x8d99ae, 0x5a6e8c, 0x2f3a4a, 0xc9cdd6], van: [0x98a5b5, 0x5a6e8c], sport: [0x6ea8ff, 0xfacc15, 0xff4d6d] }, trafficCount: 22, heightProfile: { base: 1.3, spread: 0.25, towerChance: 0.45, towerScale: 1.5 }, fog: '#0a0f20', fogDensity: 0.0058, laneCol: 0x3d4e70, walkCol: 0x151b2c, furniture: 'steam', headgear: 'beanie', facadeKind: 'brick', facadeBase: 0x7a5548, facadeAccent: 0x6ea8ff, garment: 'hoodie', hour: 'day' } },
+  { id: 'shanghai', name: 'Shanghai', tag: 'Bund stone, Pudong glass, river bridges', landmark: 'Oriental Pearl', unlockLevel: 8, facade: '#2b2438', litWarm: 0.55, trim: 0xff4fa3, mood: [0.82, 0.76, 0.96], win: ['#ffd9a0', '#a8d8ff'], sign: ['外滩 BUND', '南京路', 'NANPU BRIDGE'], road: '#131722',
+    arch: { roof: 'parapet', cap: 0x1b2030, capGlow: 0xff4fa3, glassStrips: true, setbacks: true, mass: 0.86, flyover: { lane: 4, a0: -170, a1: 170, h: 8, rail: true }, neonDensity: 1.35, neonPalette: [0xff4fa3, 0x22d3ee, 0xfde047, 0xa78bfa, 0xff7a45], winOffset: 83, people: ['#e8e4dc', '#2a2f3a', '#c8d0dc', '#8a6a4a'], traffic: ['sedan', 'sedan', 'van', 'bus', 'taxi', 'hatch', 'sport'], trafficColors: { sedan: [0xe8e8f0, 0x14161c, 0x8a93a6, 0x3a4a6a], van: [0xdcdfe6, 0x6a7a9a], taxi: [0x2a9d8f], hatch: [0x9b8ac4, 0x565d6a, 0xc9cdd6], sport: [0xff4fa3, 0x22d3ee], bus: [] }, trafficCount: 24, heightProfile: { base: 0.62, spread: 0.22, towerChance: 0.16, towerScale: 1.45 }, fog: '#0c1020', fogDensity: 0.0056, laneCol: 0x3a4668, walkCol: 0x181d2a, furniture: 'awning', headgear: 'cap', buildingStyle: 'shanghai', facadeKind: 'stone', facadeBase: 0x7d7870, facadeAccent: 0x241f2e, wallEmissive: 0.15, facadeGlass: { base: 0x3e4e66, accent: 0x9fd8ff }, garment: 'jacket', hour: 'night' } },
 ]
 
 export interface ZoneState {
@@ -296,7 +310,7 @@ export const THEMES: Theme[] = [
     // near-black to readable charcoal #20242D, sky to deep navy #080F20 —
     // night stays moody but roads, markings and props no longer crush to black.
     sky: 0x080f20, fog: 0x101a30, fogDensity: 0.006,
-    ambient: 0x41527a, ambientIntensity: 1.55, moon: 0x9cc0ff, moonIntensity: 1.1,
+    ambient: 0x4a5c88, ambientIntensity: 1.85, moon: 0x9cc0ff, moonIntensity: 1.4,
     ground: 0x20242d, water: 0x0d2c40, rain: true,
   },
   {

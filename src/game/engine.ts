@@ -565,7 +565,7 @@ export class GameEngine {
     this.renderer = renderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.25 : 1.5))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.06
+    this.renderer.toneMappingExposure = 1.14
     // Real-time shadows — the single biggest realism lift in the whole render
     this.renderer.shadowMap.enabled = true
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1600)
@@ -621,13 +621,13 @@ export class GameEngine {
     // Car headlight spots (created here, targets added later)
     // Tamed: the old 60/85 intensities blew out through bloom into a white
     // wall ahead of the car — players couldn't see the road at night.
-    this.headL = new THREE.SpotLight(0xcfe8ff, 18, 42, 0.46, 0.55, 1.7)
-    this.headR = new THREE.SpotLight(0xcfe8ff, 18, 42, 0.46, 0.55, 1.7)
+    this.headL = new THREE.SpotLight(0xcfe8ff, 22, 46, 0.5, 0.85, 1.6)
+    this.headR = new THREE.SpotLight(0xcfe8ff, 22, 46, 0.5, 0.85, 1.6)
     // Phones keep only the main beam: two extra spot lights cost every pixel
     if (this.lowPower) { this.headL.visible = false; this.headR.visible = false }
     this.scene.add(this.headL, this.headL.target, this.headR, this.headR.target)
     // The one real beam: shadow-casting, lights the tarmac ahead of the car
-    this.headSpot = new THREE.SpotLight(0xfff3d6, 34, 38, 0.34, 0.65, 1.5)
+    this.headSpot = new THREE.SpotLight(0xfff3d6, 34, 40, 0.38, 0.9, 1.4)
     // A second shadow map re-draws the whole nearby scene again — desktop only
     this.headSpot.castShadow = !this.lowPower
     this.headSpot.shadow.mapSize.set(1024, 1024)
@@ -734,7 +734,7 @@ export class GameEngine {
   private setupCinematic(): void {
     // Neon environment reflections — makes asphalt, paint and water come alive
     this.scene.environment = buildNightEnvironment(this.renderer)
-    this.scene.environmentIntensity = 0.55
+    this.scene.environmentIntensity = 0.7
 
     // Stars — a sparse, dim field high above the city; hidden by day themes
     const COUNT = 1400
@@ -1024,8 +1024,9 @@ export class GameEngine {
         const y = Math.random() * 512
         const r = 14 + Math.random() * 46
         const grad = g.createRadialGradient(x, y, r * 0.2, x, y, r)
-        grad.addColorStop(0, 'rgba(18,18,18,0.95)')
-        grad.addColorStop(0.7, 'rgba(40,40,40,0.55)')
+        // soft sheen, not mirror — keeps the headlight beam even on wet road
+        grad.addColorStop(0, 'rgba(56,56,56,0.9)')
+        grad.addColorStop(0.7, 'rgba(92,92,92,0.5)')
         grad.addColorStop(1, 'rgba(138,138,138,0)')
         g.fillStyle = grad
         g.beginPath()
@@ -5843,7 +5844,7 @@ export class GameEngine {
       // night, slightly darker than the sunlit ground by day.
       walk: day ? 0x6b7683 : 0x55616f,
       // Warmer, more present streetlight pools on the night asphalt (#FFC16B).
-      pool: day ? 0 : 0.22,
+      pool: day ? 0 : 0.3,
     }
   }
 

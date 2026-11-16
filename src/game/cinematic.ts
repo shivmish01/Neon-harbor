@@ -69,8 +69,8 @@ export const CinematicGradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 1.05 },
-    uGrain: { value: 0.05 },
+    uVignette: { value: 0.85 },
+    uGrain: { value: 0.035 },
     uCA: { value: 0.0014 },
   },
   vertexShader: /* glsl */ `
@@ -105,7 +105,7 @@ export const CinematicGradeShader = {
 
       // vignette — pulls the eye to the road, hides edge cheapness
       float vig = smoothstep(1.0, 0.28, d * uVignette);
-      col *= mix(0.66, 1.0, vig);
+      col *= mix(0.82, 1.0, vig);
 
       // animated film grain — kills banding in the night sky
       float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 7.13) - 0.5;

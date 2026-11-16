@@ -41,6 +41,7 @@ export class Synth {
     mumbai: { bpm: 110, chords: [[146.83, 174.61, 220], [116.54, 146.83, 174.61], [130.81, 196, 261.63], [110, 164.81, 220]], basses: [73.42, 58.27, 65.41, 55], arpType: 'square', arpJump: 1 },
     tokyo: { bpm: 118, chords: [[220, 261.63, 329.63], [174.61, 220, 261.63], [261.63, 329.63, 392], [196, 246.94, 392]], basses: [55, 43.65, 65.41, 49], arpType: 'square', arpJump: 2 },
     newyork: { bpm: 100, chords: [[261.63, 329.63, 392], [174.61, 220, 261.63], [196, 246.94, 392], [261.63, 329.63, 392]], basses: [65.41, 43.65, 49, 65.41], arpType: 'square', hatAll: true },
+    shanghai: { bpm: 112, chords: [[293.66, 369.99, 440], [220, 277.18, 329.63], [261.63, 329.63, 392], [246.94, 311.13, 415.3]], basses: [73.42, 55, 65.41, 61.74], arpType: 'triangle', arpJump: 2 },
   }
   private zoneMusic: { bpm: number; chords: number[][]; basses: number[]; arpType: OscillatorType; arpJump: number; hatAll: boolean } = {
     bpm: 104,
