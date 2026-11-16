@@ -8,7 +8,9 @@ import * as THREE from 'three'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { buildNightEnvironment, CinematicGradeShader } from './cinematic'
 import { getSkin, getTheme, ACHIEVEMENTS, DISTRICTS, districtAt, ENGINE_MUL, NITRO_REGEN_MUL, NITRO_DRAIN_MUL, TIRES_MUL, ARMOR_MUL, LAUNCH_MUL, HORN_RANGE, WORLD_ZONES, zoneAt, breakdownById, rollBreakdown, breakdownCost, breakdownMuls, type WorldZone } from './content'
 import { CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, districtsOwned } from './crews'
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
@@ -172,6 +174,7 @@ interface ThemeMix {
   foamNight: number
   cloudColor: number
   cloudOpacity: number
+  stars: number
   /** lane-marking paint (pale at night, dark by day) + sidewalk slab color */
   lane: number
   walk: number
@@ -256,6 +259,7 @@ export class GameEngine {
   private canvas: HTMLCanvasElement
   private composer: EffectComposer
   private bloomPass!: UnrealBloomPass
+  private gradePass!: ShaderPass
   // MOB-3: FPS watchdog — on touch devices, sustained low FPS steps quality
   // down (display scale first, then bloom + shadow resolution). Never re-raises.
   private autoQuality = false
@@ -554,7 +558,7 @@ export class GameEngine {
     this.renderer = renderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.25 : 1.5))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.15
+    this.renderer.toneMappingExposure = 1.06
     // Real-time shadows — the single biggest realism lift in the whole render
     this.renderer.shadowMap.enabled = true
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1600)
@@ -572,8 +576,14 @@ export class GameEngine {
       new THREE.WebGLRenderTarget(Math.max(1, bufSize.x), Math.max(1, bufSize.y), { type: THREE.HalfFloatType, samples: this.lowPower ? 2 : 4 }),
     )
     this.composer.addPass(new RenderPass(this.scene, this.camera))
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.5, 0.72)
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.52, 0.65, 0.62)
     this.composer.addPass(this.bloomPass)
+    // Cinematic finishing pass: vignette + film grain + chromatic aberration.
+    // Cheap (one fullscreen quad) and transforms the flat game render into
+    // something that reads as a filmed night city.
+    this.gradePass = new ShaderPass(CinematicGradeShader)
+    if (this.lowPower) this.gradePass.uniforms.uGrain.value = 0.03
+    this.composer.addPass(this.gradePass)
 
     const mmCtx = minimap.getContext('2d')
     if (!mmCtx) throw new Error('no 2d context')
@@ -680,6 +690,7 @@ export class GameEngine {
     this.dropBeacon = beaconGroup
 
     this.buildCity()
+    this.setupCinematic()
     this.buildCar()
     this.spawnShards()
     this.spawnDrones()
@@ -709,6 +720,43 @@ export class GameEngine {
   }
 
   // =============== CITY GENERATION ===============
+  private stars: THREE.Points | null = null
+
+  /** Cinematic "Ultra" grade: PMREM night environment for wet reflections +
+   *  a starfield that only shows on night themes. */
+  private setupCinematic(): void {
+    // Neon environment reflections — makes asphalt, paint and water come alive
+    this.scene.environment = buildNightEnvironment(this.renderer)
+    this.scene.environmentIntensity = 0.55
+
+    // Stars — a sparse, dim field high above the city; hidden by day themes
+    const COUNT = 1400
+    const pos = new Float32Array(COUNT * 3)
+    const r = seededRand(777001)
+    for (let i = 0; i < COUNT; i++) {
+      const a = r() * Math.PI * 2
+      const el = Math.asin(r() * 0.92 + 0.06)
+      const rad = 1150
+      pos[i * 3] = Math.cos(a) * Math.cos(el) * rad
+      pos[i * 3 + 1] = Math.sin(el) * rad
+      pos[i * 3 + 2] = Math.sin(a) * Math.cos(el) * rad
+    }
+    const geom = new THREE.BufferGeometry()
+    geom.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    const mat = new THREE.PointsMaterial({
+      color: 0xcdd8ff,
+      size: 1.6,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0.75,
+      fog: false,
+      depthWrite: false,
+    })
+    this.stars = new THREE.Points(geom, mat)
+    this.stars.frustumCulled = false
+    this.scene.add(this.stars)
+  }
+
   private buildCity(): void {
     const theme = getTheme(this.hooks.getSave().theme)
 
@@ -955,7 +1003,41 @@ export class GameEngine {
       t.anisotropy = 4
       return t
     })()
-    this.groundMat = new THREE.MeshStandardMaterial({ color: theme.ground, map: asphalt ?? undefined, roughness: 0.55, metalness: 0.35 })
+    // Puddle map for the wet-night look: mid-grey base (normal roughness) with
+    // dark blotches (near-zero roughness = mirror) where rain has pooled.
+    const puddles = (() => {
+      const c = document.createElement('canvas')
+      c.width = c.height = 512
+      const g = c.getContext('2d')
+      if (!g) return null
+      g.fillStyle = '#8a8a8a'
+      g.fillRect(0, 0, 512, 512)
+      for (let i = 0; i < 46; i++) {
+        const x = Math.random() * 512
+        const y = Math.random() * 512
+        const r = 14 + Math.random() * 46
+        const grad = g.createRadialGradient(x, y, r * 0.2, x, y, r)
+        grad.addColorStop(0, 'rgba(18,18,18,0.95)')
+        grad.addColorStop(0.7, 'rgba(40,40,40,0.55)')
+        grad.addColorStop(1, 'rgba(138,138,138,0)')
+        g.fillStyle = grad
+        g.beginPath()
+        g.ellipse(x, y, r * (0.8 + Math.random() * 0.6), r * (0.5 + Math.random() * 0.5), Math.random() * Math.PI, 0, Math.PI * 2)
+        g.fill()
+      }
+      const t = new THREE.CanvasTexture(c)
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      t.repeat.set(16, 16)
+      return t
+    })()
+    this.groundMat = new THREE.MeshStandardMaterial({
+      color: theme.ground,
+      map: asphalt ?? undefined,
+      roughnessMap: puddles ?? undefined,
+      roughness: 0.55,
+      metalness: 0.6,
+      envMapIntensity: 1.6,
+    })
     const ground = new THREE.Mesh(
       new THREE.BoxGeometry(SIZE + 8, 0.5, SIZE + 8),
       this.groundMat
@@ -981,7 +1063,7 @@ export class GameEngine {
 
     // Sidewalk frames around every block
     const walkGeom = new THREE.BoxGeometry(1, 1, 1)
-    const walkMat = new THREE.MeshStandardMaterial({ color: 0x1c2334, roughness: 0.9 })
+    const walkMat = new THREE.MeshStandardMaterial({ color: 0x1c2334, roughness: 0.55, metalness: 0.3, envMapIntensity: 0.9 })
     this.walkMat = walkMat
     const walks = new THREE.InstancedMesh(walkGeom, walkMat, N * N * 4)
     const m4 = new THREE.Matrix4()
@@ -2026,41 +2108,180 @@ export class GameEngine {
     //    Weathered facade texture: the same flat boxes get brick/plaster/
     //    stone/concrete skins, so walls read as material, not paint.
     const facadeMat = this.assets.cityMaterial.clone()
-    const ft = makeFacadeTexture(arch.facadeKind ?? 'concrete', arch.facadeBase ?? 0x8a8a8a, arch.facadeAccent ?? 0x3a3f4a)
+    const ft = makeFacadeTexture(
+      arch.facadeKind ?? 'concrete',
+      arch.facadeBase ?? 0x8a8a8a,
+      arch.facadeAccent ?? 0x3a3f4a,
+      arch.wallEmissive !== undefined ? zone.win : undefined,
+      zone.litWarm,
+      arch.winOffset
+    )
     facadeMat.map = ft
+    // Own wall light: the shared baked colormap was washing every zone's
+    // masonry in warm tan at night. When a city asks for its own wall
+    // emissive, the zone texture lights the walls too — stone stays stone.
+    if (arch.wallEmissive !== undefined) {
+      facadeMat.emissiveMap = ft
+      facadeMat.emissiveIntensity = arch.wallEmissive
+    }
+    // Glass tower pack: the tallest blocks wear curtain wall instead of the
+    // city's masonry, so a skyline can mix stone low-rise with glass high-rise.
+    let glassMat: THREE.MeshStandardMaterial | null = null
+    let glassKind: 'panel' | 'stone' = 'panel'
+    if (arch.facadeGlass) {
+      glassMat = this.assets.cityMaterial.clone()
+      const gt = makeFacadeTexture(glassKind, arch.facadeGlass.base, arch.facadeGlass.accent, zone.win, 0.22, arch.winOffset + 5)
+      glassMat.map = gt
+      glassMat.emissiveMap = gt
+      glassMat.emissiveIntensity = Math.max(0.34, (arch.wallEmissive ?? 0.3) * 1.5)
+      glassMat.roughness = 0.4
+      glassMat.metalness = 0.45
+    }
+    const GLASS_H = 26
     const byModel = new Map<string, Placement[]>()
     for (const p of placements) {
       const list = byModel.get(p.model) ?? []
       list.push(p)
       byModel.set(p.model, list)
     }
+    // ---- Shanghai massing kit --------------------------------------------
+    // Not the shared city boxes: Bund-style stone terraces with cornices and
+    // tiled hip roofs, 1930s art-deco towers with vertical fins and stepped
+    // crowns, and glass curtain towers on the Pudong side. Every part is one
+    // InstancedMesh, so the whole district still costs a handful of draws.
+    if (arch.buildingStyle === 'shanghai') {
+      type Part = { x: number; y: number; z: number; sx: number; sy: number; sz: number; r: number; c?: number }
+      const stoneP: Part[] = []
+      const glassP: Part[] = []
+      const trimP: Part[] = []
+      const roofP: Part[] = []
+      const bandP: Part[] = []
+      const finP: Part[] = []
+      const srand = seededRand(9311 + (arch.winOffset ?? 0))
+      const mass = arch.mass ?? 1
+      const STONE_TINTS = [0xffd9b0, 0xf5cfa0, 0xe8c49a, 0xffe6c8, 0xdcc9b0, 0xf0b98a]
+      const buckets = { low: 0, mid: 0, tall: 0 }
+      for (const p of placements) {
+        const hv = hOf(p)
+        const h = Math.max(3, p.h * hv)
+        buckets[h >= 55 ? 'tall' : h >= 22 ? 'mid' : 'low']++
+        const rot90 = p.rot % 2 === 1
+        const bw = (rot90 ? p.d : p.w) * mass
+        const bd = (rot90 ? p.w : p.d) * mass
+        const rot = p.rot * Math.PI * 0.5
+        const x = p.x
+        const z = p.z
+        const warm = srand() > zone.litWarm
+        const winCol = warm ? 0xffd9a0 : 0xa8d8ff
+        const stoneTint = STONE_TINTS[Math.floor(srand() * STONE_TINTS.length)]
+        if (h >= 52) {
+          // Glass curtain tower: two setbacks and a lit crown ring.
+          glassP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+          glassP.push({ x, y: h + 2.6, z, sx: bw * 0.82, sy: 5.2, sz: bd * 0.82, r: rot })
+          glassP.push({ x, y: h + 7.4, z, sx: bw * 0.6, sy: 4.4, sz: bd * 0.6, r: rot })
+          trimP.push({ x, y: h + 9.8, z, sx: bw * 0.62, sy: 0.5, sz: bd * 0.62, r: rot, c: 0x9fd8ff })
+          for (let row = 4; row < h; row += 8) {
+            bandP.push({ x, y: row, z, sx: bw * 1.01, sy: 0.7, sz: 0.14, r: rot, c: winCol })
+          }
+        } else if (h >= 22) {
+          // Art-deco: stepped crown plus vertical fins at the corners —
+          // the Park Hotel / Peace Hotel silhouette.
+          stoneP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: stoneTint })
+          stoneP.push({ x, y: h + 1.6, z, sx: bw * 0.78, sy: 3.2, sz: bd * 0.78, r: rot, c: stoneTint })
+          stoneP.push({ x, y: h + 4.4, z, sx: bw * 0.52, sy: 2.4, sz: bd * 0.52, r: rot, c: stoneTint })
+          trimP.push({ x, y: h + 5.8, z, sx: bw * 0.54, sy: 0.4, sz: bd * 0.54, r: rot, c: 0xff4fa3 })
+          const cr = Math.cos(rot)
+          const sr = Math.sin(rot)
+          for (const [fx, fz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+            const ox = fx * (bw / 2 - 0.25)
+            const oz = fz * (bd / 2 - 0.25)
+            finP.push({ x: x + ox * cr + oz * sr, y: h / 2, z: z - ox * sr + oz * cr, sx: 0.42, sy: h, sz: 0.42, r: rot, c: 0xff9ad0 })
+          }
+          for (let row = 3; row < h - 1; row += 4.6) {
+            bandP.push({ x, y: row, z, sx: bw * 1.015, sy: 0.9, sz: 0.15, r: rot, c: winCol })
+            bandP.push({ x, y: row, z, sx: 0.15, sy: 0.9, sz: bd * 1.015, r: rot, c: winCol })
+          }
+        } else {
+          // Bund / shikumen terrace: heavy stone base, projecting cornice,
+          // dark tiled hip roof. Windows come from the stone texture itself.
+          stoneP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: stoneTint })
+          if (h > 9) trimP.push({ x, y: h * 0.42, z, sx: bw + 0.35, sy: 0.3, sz: bd + 0.35, r: rot, c: 0xc9c2b2 })
+          trimP.push({ x, y: h + 0.16, z, sx: bw + 0.45, sy: 0.34, sz: bd + 0.45, r: rot, c: 0xd9d2c2 })
+          roofP.push({ x, y: h + 0.9, z, sx: bw * 0.7, sy: 2.4, sz: bd * 0.7, r: rot + Math.PI / 4 })
+        }
+      }
+      const put = (list: Part[], geo: THREE.BufferGeometry, mat: THREE.Material) => {
+        if (list.length === 0) return
+        const inst = new THREE.InstancedMesh(geo, mat, list.length)
+        inst.castShadow = true
+        inst.receiveShadow = true
+        inst.frustumCulled = false
+        list.forEach((q, i) => {
+          pos.set(q.x, q.y, q.z)
+          scl.set(q.sx, q.sy, q.sz)
+          quat.setFromAxisAngle(yAxis, q.r)
+          m4.compose(pos, quat, scl)
+          inst.setMatrixAt(i, m4)
+          if (q.c !== undefined) inst.setColorAt(i, col.setHex(q.c))
+        })
+        inst.instanceMatrix.needsUpdate = true
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true
+        city.add(inst)
+      }
+      const boxGeo = new THREE.BoxGeometry(1, 1, 1)
+      const roofGeo = new THREE.ConeGeometry(0.72, 1, 4)
+      put(stoneP, boxGeo, facadeMat)
+      put(glassP, boxGeo, glassMat ?? facadeMat)
+      put(trimP, boxGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.1 }))
+      put(roofP, roofGeo, new THREE.MeshStandardMaterial({ color: 0x24242e, emissive: 0x15151d, emissiveIntensity: 0.3, roughness: 0.75 }))
+      put(finP, boxGeo, new THREE.MeshStandardMaterial({ color: 0x2a2433, emissive: 0xff4fa3, emissiveIntensity: 0.85, roughness: 0.5 }))
+      put(bandP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
+      void buckets
+    }
     for (const [model, list] of byModel) {
+      // Shanghai refuses the shared box kit — its own massing is built below,
+      // so the generic city models are skipped entirely for this zone.
+      if (arch.buildingStyle === 'shanghai') break
       const cm = this.assets.city[model]
       if (!cm) continue
-      const inst = new THREE.InstancedMesh(cm.geometry, facadeMat, list.length)
-      inst.castShadow = true
-      inst.receiveShadow = true
-      list.forEach((p, idx) => {
-        const rot90 = p.rot % 2 === 1
-        const bw = rot90 ? cm.size.z : cm.size.x
-        const bd = rot90 ? cm.size.x : cm.size.z
-        const hv = hOf(p)
-        const mass = arch.mass ?? 1
-        scl.set(w_safe(p.w, bw) * mass, (p.h * hv) / cm.size.y, w_safe(p.d, bd) * mass)
-        quat.setFromAxisAngle(yAxis, p.rot * Math.PI * 0.5)
-        pos.set(p.x, -cm.minY * scl.y, p.z)
-        m4.compose(pos, quat, scl)
-        inst.setMatrixAt(idx, m4)
-        // bright tint keeps the baked facade color vivid; the mood only
-        // shifts it slightly (cool at night, warm at dusk) instead of
-        // painting over the material
-        const t = 0.78 + 0.22 * p.tint
-        col.setRGB(t * (0.82 + 0.18 * zone.mood[0]), t * (0.82 + 0.18 * zone.mood[1]), t * (0.82 + 0.18 * zone.mood[2]))
-        inst.setColorAt(idx, col)
-      })
-      inst.instanceMatrix.needsUpdate = true
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true
-      city.add(inst)
+      const mkInst = (mat: THREE.MeshStandardMaterial, part: Placement[]) => {
+        const inst = new THREE.InstancedMesh(cm.geometry, mat, part.length)
+        inst.castShadow = true
+        inst.receiveShadow = true
+        part.forEach((p, idx) => {
+          const rot90 = p.rot % 2 === 1
+          const bw = rot90 ? cm.size.z : cm.size.x
+          const bd = rot90 ? cm.size.x : cm.size.z
+          const hv = hOf(p)
+          const mass = arch.mass ?? 1
+          scl.set(w_safe(p.w, bw) * mass, (p.h * hv) / cm.size.y, w_safe(p.d, bd) * mass)
+          quat.setFromAxisAngle(yAxis, p.rot * Math.PI * 0.5)
+          pos.set(p.x, -cm.minY * scl.y, p.z)
+          m4.compose(pos, quat, scl)
+          inst.setMatrixAt(idx, m4)
+          // bright tint keeps the baked facade color vivid; the mood only
+          // shifts it slightly (cool at night, warm at dusk) instead of
+          // painting over the material
+          const t = 0.78 + 0.22 * p.tint
+          col.setRGB(t * (0.82 + 0.18 * zone.mood[0]), t * (0.82 + 0.18 * zone.mood[1]), t * (0.82 + 0.18 * zone.mood[2]))
+          inst.setColorAt(idx, col)
+        })
+        inst.instanceMatrix.needsUpdate = true
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true
+        city.add(inst)
+      }
+      if (glassMat) {
+        const stonePart: Placement[] = []
+        const glassPart: Placement[] = []
+        for (const p of list) {
+          if (p.h * hOf(p) >= GLASS_H) glassPart.push(p)
+          else stonePart.push(p)
+        }
+        if (stonePart.length > 0) mkInst(facadeMat, stonePart)
+        if (glassPart.length > 0) mkInst(glassMat, glassPart)
+      } else {
+        mkInst(facadeMat, list)
+      }
     }
 
     // 1.8) Street-level architecture — the parts a driver actually SEES.
@@ -2092,8 +2313,8 @@ export class GameEngine {
       }
       const fBase = arch.facadeBase ?? 0x8a8a8a
       const fAcc = arch.facadeAccent ?? 0x3a3f4a
-      const sfBase = (zone.id === 'harbor') ? 0x1a2632 : (zone.id === 'london') ? 0x2a2a30 : (zone.id === 'paris') ? 0x2f2720 : (zone.id === 'beijing') ? 0x7b2d43 : (zone.id === 'mumbai') ? 0x1e1612 : (zone.id === 'tokyo') ? 0x14161c : 0x11151d
-      const sgColor = (zone.id === 'harbor') ? 0x22d3ee : (zone.id === 'london') ? 0xfde047 : (zone.id === 'paris') ? 0xffd9a0 : (zone.id === 'beijing') ? 0xefb63c : (zone.id === 'mumbai') ? 0xff7f6b : (zone.id === 'tokyo') ? 0xff6aa7 : 0xfde047
+      const sfBase = (zone.id === 'harbor') ? 0x1a2632 : (zone.id === 'london') ? 0x2a2a30 : (zone.id === 'paris') ? 0x2f2720 : (zone.id === 'beijing') ? 0x7b2d43 : (zone.id === 'mumbai') ? 0x1e1612 : (zone.id === 'tokyo') ? 0x14161c : (zone.id === 'shanghai') ? 0x1d1822 : 0x11151d
+      const sgColor = (zone.id === 'harbor') ? 0x22d3ee : (zone.id === 'london') ? 0xfde047 : (zone.id === 'paris') ? 0xffd9a0 : (zone.id === 'beijing') ? 0xefb63c : (zone.id === 'mumbai') ? 0xff7f6b : (zone.id === 'tokyo') ? 0xff6aa7 : (zone.id === 'shanghai') ? 0xff4fa3 : 0xfde047
       const bay = addFeat(new THREE.BoxGeometry(1.4, 3.4, 0.8), new THREE.MeshStandardMaterial({ color: 0xe8e8f0, roughness: 0.5 }))          // london
       const balc = addFeat(new THREE.BoxGeometry(1, 0.42, 0.3), new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.7 }))        // paris
       const huto = addFeat(new THREE.BoxGeometry(1, 1.7, 1), new THREE.MeshStandardMaterial({ color: 0x6a6a6a, roughness: 0.9 }))           // beijing
@@ -2101,6 +2322,7 @@ export class GameEngine {
       const stair = addFeat(new THREE.BoxGeometry(1.3, 0.32, 3.6), new THREE.MeshStandardMaterial({ color: 0x8a93a6, roughness: 0.6 }))    // tokyo
       const fire = addFeat(new THREE.BoxGeometry(1, 0.32, 1.0), new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.4, metalness: 0.3 })) // newyork
       const whDoor = addFeat(new THREE.BoxGeometry(3.4, 4.4, 0.34), new THREE.MeshStandardMaterial({ color: 0x11141f, roughness: 0.8 }))   // harbor
+      const deco = addFeat(new THREE.BoxGeometry(1, 0.55, 1.5), new THREE.MeshStandardMaterial({ color: 0xd9d2c2, roughness: 0.5, metalness: 0.15 })) // shanghai art-deco band
       for (const [model, list] of byModel) {
         const cm = this.assets.city[model]
         if (!cm) continue
@@ -2150,6 +2372,7 @@ export class GameEngine {
           if (zone.id === 'mumbai' && h > 6) { vera.list.push(p); vera.rots.push(p.rot) }
           if (zone.id === 'tokyo' && h > 5) { stair.list.push(p); stair.rots.push(p.rot) }
           if (zone.id === 'newyork' && h > 8) { fire.list.push(p); fire.rots.push(p.rot) }
+          if (zone.id === 'shanghai' && h > 9) { deco.list.push(p); deco.rots.push(p.rot) }
         }
       }
       const placeInst = (list: SFP[], rots: number[], geo: THREE.BufferGeometry, mat: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, yBase: number, wide: boolean) => {
@@ -2182,6 +2405,7 @@ export class GameEngine {
         { slot: stair, y: 3.0, w: false, fw: 1, city: 'tokyo' },
         { slot: fire, y: 3.6, w: true, fw: 1, city: 'newyork' },
         { slot: whDoor, y: 2.2, w: false, fw: 1, city: 'harbor' },
+        { slot: deco, y: 5.4, w: true, fw: 1, city: 'shanghai' },
       ]
       for (const cfg of featCfg) {
         if (cfg.slot.list.length === 0 || zone.id !== cfg.city) continue
@@ -2242,6 +2466,10 @@ export class GameEngine {
         addStrip(markMat(0xdfe4ea), 340, 2.2)
       } else if (zid === 'harbor') {
         addStrip(markMat(0x22d3ee), 340, 0)      // cyan port guide line
+      } else if (zid === 'shanghai') {
+        addStrip(markMat(0xdfe4ea), 340, 0)                      // crisp white centre
+        addStrip(markMat(0xff4fa3), 320, ROAD / 2 - 1.1)          // magenta kerb line
+        addStrip(markMat(0xff4fa3), 320, -(ROAD / 2 - 1.1))
       }
     }
 
@@ -3016,6 +3244,7 @@ export class GameEngine {
       mumbai:  { pole: 0x5a4030, arm: 0x6b4a3a, glow: 0xffce8a },
       tokyo:   { pole: 0x35353f, arm: 0x4a4a55, glow: 0xffc2e0 },
       newyork: { pole: 0x4a4e56, arm: 0x55585e, glow: 0xf5f7fa },
+      shanghai: { pole: 0x2a2f3a, arm: 0x3a4052, glow: 0xffd9a0 },
     }
     const lamp = lampCfg[zone.id] ?? lampCfg.harbor
     const poleGeom = new THREE.CylinderGeometry(0.1, 0.18, 6.4, 6)
@@ -3127,6 +3356,7 @@ export class GameEngine {
       mumbai: { kind: 'dusty', w: 13 },
       tokyo: { kind: 'clean', w: 14 },
       newyork: { kind: 'grey', w: 15 },
+      shanghai: { kind: 'wet', w: 16 },
     }
     const tm = tarmac[zid] ?? tarmac.harbor
     const asphaltTex = makeAsphaltTexture(tm.kind)
@@ -3322,6 +3552,7 @@ export class GameEngine {
         mumbai: { mat: 0x8a6a3a, kind: 'cart', n: 6 },
         tokyo: { mat: 0x4a7fd0, kind: 'cone', n: 7 },
         newyork: { mat: 0x5a6eb0, kind: 'barrier', n: 6 },
+        shanghai: { mat: 0xc0392b, kind: 'barrier', n: 6 },
         harbor: { mat: 0x2a9d8f, kind: 'container', n: 5 },
       }
       const hc = hurdleCfg[zid] ?? hurdleCfg.tokyo
@@ -3769,6 +4000,211 @@ export class GameEngine {
       tsWall.position.set(34, 0, 18)
       tsWall.rotation.y = 0.5
       g.add(tsWall)
+    })
+
+    // ---- Shanghai — Oriental Pearl, the Pudong giants, the Bund across the
+    //      Huangpu, and its two signature bridges (Nanpu cable-stay + Lupu arch)
+    mk('shanghai', (g) => {
+      sig(g, 3.4, 9, 3.4, 0, 0.2, 0, 0x3a4450)
+
+      // --- Oriental Pearl TV Tower: tripod legs, three spheres, needle ---
+      // sits off the ring's centre line so the city signboard never cuts the
+      // shaft in the arrival shot
+      const pe = new THREE.Group()
+      pe.position.set(-46, 0, 0)
+      g.add(pe)
+      for (const a of [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3] as const) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.7, 28, 6), new THREE.MeshStandardMaterial({ color: 0xcfd6e2 }))
+        leg.position.set(Math.cos(a) * 6, 14, Math.sin(a) * 6)
+        leg.rotation.z = -Math.cos(a) * 0.16
+        leg.rotation.x = Math.sin(a) * 0.16
+        pe.add(leg)
+      }
+      pe.add(this.box(3.4, 30, 3.4, 0, 15, 0, 0xcfd6e2, 0x6a4a8a, 0.5))
+      const pearl = (r: number, y: number, ei: number) => {
+        const s = new THREE.Mesh(
+          new THREE.SphereGeometry(r, 18, 14),
+          new THREE.MeshStandardMaterial({ color: 0xff8ad8, emissive: 0xff2fb0, emissiveIntensity: ei, roughness: 0.25, metalness: 0.35 })
+        )
+        s.position.set(0, y, 0)
+        pe.add(s)
+      }
+      pearl(10, 38, 1.5)
+      pe.add(this.box(2.6, 30, 2.6, 0, 68, 0, 0xd8dee8, 0x7a5aa0, 0.6))
+      pearl(6.6, 70, 1.6)
+      pe.add(this.box(1.9, 28, 1.9, 0, 96, 0, 0xd8dee8, 0x7a5aa0, 0.6))
+      pearl(3.8, 101, 1.8)
+      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.55, 36, 6), new THREE.MeshStandardMaterial({ color: 0xf0f4fa, emissive: 0x9a86c8, emissiveIntensity: 0.8 }))
+      needle.position.set(0, 132, 0)
+      pe.add(needle)
+      // steel rings around each sphere — the Pearl's signature tori
+      for (const [ry, rr] of [[38, 11.2], [70, 7.5], [101, 4.4]] as const) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(rr, 0.3, 6, 22),
+          new THREE.MeshStandardMaterial({ color: 0xf2f6ff, emissive: 0xb07ad8, emissiveIntensity: 1.1 })
+        )
+        ring.position.set(0, ry, 0)
+        ring.rotation.x = Math.PI / 2
+        pe.add(ring)
+      }
+
+      // --- Jin Mao Tower: stepped golden tiers + spire ---
+      const jin = new THREE.Group()
+      let jy = 0
+      for (const [w, h] of [[16, 18], [13, 16], [10, 14], [7.4, 12], [5, 9]] as const) {
+        jin.add(this.box(w, h, w, 0, jy + h / 2, 0, 0x8a6a4a, 0xd8a44a, 0.35))
+        jy += h
+      }
+      const jinSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.7, 14, 6), new THREE.MeshStandardMaterial({ color: 0xe0c890 }))
+      jinSpire.position.set(0, jy + 7, 0)
+      jin.add(jinSpire)
+      jin.position.set(30, 0, -74)
+      g.add(jin)
+
+      // --- Shanghai Tower: twisted, tapering glass column ---
+      const shT = new THREE.Group()
+      let sy = 0
+      for (let i = 0; i < 10; i++) {
+        const w = 14 - i * 1.05
+        const seg = new THREE.Mesh(
+          new THREE.BoxGeometry(w, 10.5, w),
+          new THREE.MeshStandardMaterial({ color: 0x5d6d8a, emissive: 0x2a4a7a, emissiveIntensity: 0.45, metalness: 0.45, roughness: 0.3 })
+        )
+        seg.position.y = sy + 5.25
+        seg.rotation.y = i * 0.19
+        shT.add(seg)
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.45, 10.5, 0.45), new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.85 }))
+        seam.position.set(w * 0.45, sy + 5.25, w * 0.45)
+        seam.rotation.y = i * 0.19
+        shT.add(seam)
+        sy += 10.5
+      }
+      shT.position.set(64, 0, -86)
+      g.add(shT)
+
+      // --- SWFC — the "bottle opener": twin shafts joined by a sky bridge ---
+      const swfc = new THREE.Group()
+      for (const s of [-1, 1] as const) {
+        swfc.add(this.box(11, 46, 9, s * 7.6, 23, 0, 0x3f4a5e, 0x1e3a5e, 0.3))
+      }
+      swfc.add(this.box(26, 10, 9.4, 0, 51, 0, 0x46536a, 0x22405f, 0.3))
+      swfc.position.set(96, 0, -70)
+      g.add(swfc)
+
+      // --- Huangpu river: dark water band, light streaks, working barges ---
+      const river = new THREE.Mesh(
+        new THREE.PlaneGeometry(240, 40),
+        new THREE.MeshStandardMaterial({ color: 0x0a1220, emissive: 0x0a2438, emissiveIntensity: 0.5, metalness: 0.6, roughness: 0.25 })
+      )
+      river.rotation.x = -Math.PI / 2
+      river.position.set(0, 0.05, 26)
+      g.add(river)
+      for (const [lx, lz, lw] of [[-40, 14, 16], [10, 20, 22], [58, 32, 18], [-88, 34, 12]] as const) {
+        g.add(this.box(lw, 0.12, 0.5, lx, 0.14, lz, 0xff4fa3, 0xff4fa3, 1.1))
+      }
+      for (const [bx, bz] of [[-22, 22], [36, 30]] as const) {
+        g.add(this.box(11, 1.6, 3.4, bx, 0.9, bz, 0x232a36))
+        g.add(this.box(3.4, 2.2, 3, bx - 2, 2.4, bz, 0x2c3442))
+        g.add(this.box(0.8, 0.5, 0.8, bx + 4, 2.6, bz, 0xffd9a0, 0xffd9a0, 1.4))
+      }
+
+      // --- Nanpu Bridge — cable-stayed deck with A pylons and a fan of stays ---
+      const nanpu = new THREE.Group()
+      nanpu.add(this.box(9, 0.9, 44, 0, 8.5, 0, 0x3a4254, 0x22304a, 0.25))
+      for (const pz of [-13, 13] as const) {
+        for (const s of [-1, 1] as const) {
+          const leg = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.9, 1.4, 26, 6),
+            new THREE.MeshStandardMaterial({ color: 0xb0b6c2, emissive: 0x30384a, emissiveIntensity: 0.4 })
+          )
+          leg.position.set(s * 5, 13, pz)
+          leg.rotation.z = s * 0.12
+          nanpu.add(leg)
+        }
+        nanpu.add(this.box(9, 1.4, 2.2, 0, 25.5, pz, 0xc0c6d2, 0x30384a, 0.4))
+        for (let k = 1; k <= 5; k++) {
+          for (const d of [-1, 1] as const) {
+            const cable = new THREE.Mesh(
+              new THREE.BoxGeometry(0.16, 0.16, 12),
+              new THREE.MeshStandardMaterial({ color: 0xaab2c0, emissive: 0x2a3446, emissiveIntensity: 0.3 })
+            )
+            cable.position.set(0, 22 - k * 2.4, pz + d * (k * 2.2 + 1))
+            cable.rotation.x = d * 0.5
+            nanpu.add(cable)
+          }
+        }
+      }
+      nanpu.position.set(-78, 0, 26)
+      g.add(nanpu)
+
+      // --- Lupu Bridge — the great steel arch over the Huangpu ---
+      const lupu = new THREE.Group()
+      lupu.add(this.box(9, 0.9, 48, 0, 4.5, 0, 0x39415a, 0x22304a, 0.25))
+      const arch = new THREE.Mesh(
+        new THREE.TorusGeometry(22, 0.95, 6, 26, Math.PI),
+        new THREE.MeshStandardMaterial({ color: 0xb84a5a, emissive: 0x7a2032, emissiveIntensity: 0.5 })
+      )
+      arch.rotation.y = Math.PI / 2
+      arch.position.set(0, 4, 0)
+      lupu.add(arch)
+      for (const s of [-1, 1] as const) {
+        const rib = new THREE.Mesh(
+          new THREE.TorusGeometry(22, 0.4, 5, 24, Math.PI),
+          new THREE.MeshStandardMaterial({ color: 0xd06a78, emissive: 0x8a2a3a, emissiveIntensity: 0.45 })
+        )
+        rib.rotation.y = Math.PI / 2
+        rib.position.set(s * 3.4, 4, 0)
+        lupu.add(rib)
+      }
+      // hanger cables from the arch crown down to the deck
+      for (let k = -6; k <= 6; k++) {
+        const hz = k * 2.6
+        const hy = 4 + Math.sqrt(Math.max(0, 22 * 22 - hz * hz)) * 0.94
+        const hanger = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, hy - 4.5, 0.12),
+          new THREE.MeshStandardMaterial({ color: 0xa8b0be, emissive: 0x2a3446, emissiveIntensity: 0.3 })
+        )
+        hanger.position.set(0, (hy + 4.5) / 2, hz)
+        lupu.add(hanger)
+      }
+      lupu.position.set(96, 0, 26)
+      g.add(lupu)
+
+      // --- The Bund — stone waterfront colonnade + Customs House clock tower ---
+      for (let i = 0; i < 9; i++) {
+        const bx = -104 + i * 26
+        g.add(this.box(22, 17, 12, bx, 8.5, 56, 0x8f949c, 0x6a5a4a, 0.18))
+        g.add(this.box(23, 1.6, 12.6, bx, 17.8, 56, 0xa8adb6, 0x6a5a4a, 0.2))
+        for (const wx of [-7, -2.5, 2.5, 7] as const) {
+          for (const wy of [5, 11] as const) {
+            g.add(this.box(1.8, 2.6, 0.4, bx + wx, wy, 50.2, 0x2a3040, 0xffcf8a, 0.55))
+          }
+        }
+        g.add(this.box(20, 3.4, 3, bx, 1.8, 49, 0x9aa0a8, 0x6a5a4a, 0.15))
+      }
+      // Customs House — clock tower on the Bund
+      g.add(this.box(10, 34, 10, -50, 17, 56, 0x9298a2, 0x6a5a4a, 0.2))
+      g.add(this.box(11, 2.2, 11, -50, 34.5, 56, 0xa8adb6, 0x8a7a5a, 0.25))
+      for (const s of [-1, 1] as const) {
+        g.add(this.box(6.4, 6.4, 0.4, -50 + s * 5.2, 26, 51.4, 0xffd9a0, 0xffd9a0, 1.5))
+      }
+      g.add(this.box(0.4, 6.4, 6.4, -44.6, 26, 56, 0xffd9a0, 0xffd9a0, 1.5))
+      // bund lamps + a couple of cars parked along the waterfront
+      for (const lx of [-96, -70, -20, 10, 40, 70] as const) {
+        g.add(this.box(0.35, 4.4, 0.35, lx, 2.2, 47, 0x1c2027))
+        g.add(this.box(0.9, 0.9, 0.9, lx, 5, 47, 0xffe6b0, 0xffd9a0, 1.3))
+      }
+      sig(g, 2.6, 1.7, 5, 24, 0.85, 44, 0x1ba0a0)
+      sig(g, 2.4, 1.2, 4.6, 24, 2.1, 44, 0xc8e0e6)
+      sig(g, 2.6, 1.7, 5, -34, 0.85, 44, 0xd8dce4)
+
+      // push the whole group just past the city edge and lift it above the
+      // rooftops, so the Shanghai skyline clears the blocks toward the player
+      const sh = new THREE.Group()
+      sh.position.set(0, 0, 26)
+      sh.scale.setScalar(1.22)
+      for (const c of [...g.children]) sh.add(c)
+      g.add(sh)
     })
 
     // city-name signboard — separate scene child so it always faces the city
@@ -5392,6 +5828,7 @@ export class GameEngine {
       foamNight: day ? 1 : 1.9,
       cloudColor: dayGolden ? 0xffffff : t.id === 'sakura' ? 0x5a4a6e : 0x1a2333,
       cloudOpacity: dayGolden ? 0.95 : t.id === 'sakura' ? 0.7 : 0.42,
+      stars: day ? 0 : 0.75,
       // Vibrant Night City: pale cyan-white paint (#E8F0F7) on dark asphalt so
       // markings stay readable at speed; dark paint by day on the light tarmac.
       lane: day ? 0x46536b : 0xe8f0f7,
@@ -5417,6 +5854,7 @@ export class GameEngine {
       lens: cl(a.lens, b.lens), pool: nm(a.pool, b.pool), glow: nm(a.glow, b.glow),
       track: nm(a.track, b.track), foamNight: nm(a.foamNight, b.foamNight),
       cloudColor: cl(a.cloudColor, b.cloudColor), cloudOpacity: nm(a.cloudOpacity, b.cloudOpacity),
+      stars: nm(a.stars, b.stars),
       lane: cl(a.lane, b.lane), walk: cl(a.walk, b.walk),
     }
   }
@@ -5457,6 +5895,7 @@ export class GameEngine {
     this.foamNight = m.foamNight
     this.cloudMat.color.setHex(m.cloudColor)
     this.cloudMat.opacity = m.cloudOpacity
+    if (this.stars) (this.stars.material as THREE.PointsMaterial).opacity = m.stars
     if (this.laneMat) this.laneMat.color.setHex(m.lane)
     if (this.walkMat) this.walkMat.color.setHex(m.walk)
   }
@@ -5695,6 +6134,7 @@ export class GameEngine {
         }
       }
     }
+    this.gradePass.uniforms.uTime.value = performance.now() / 1000
     this.composer.render()
   }
 
@@ -10012,7 +10452,7 @@ function makeAsphaltTexture(kind: string): THREE.Texture {
   return tex
 }
 
-function makeFacadeTexture(kind: string, base: number, accent: number): THREE.Texture {
+function makeFacadeTexture(kind: string, base: number, accent: number, win?: string[], litWarm = 0.5, winSeed = 0): THREE.Texture {
   const cv = document.createElement('canvas')
   cv.width = 256
   cv.height = 256
@@ -10129,6 +10569,45 @@ function makeFacadeTexture(kind: string, base: number, accent: number): THREE.Te
   ctx.fillStyle = `rgba(${((accent >> 16) & 255)},${((accent >> 8) & 255)},${(accent & 255)},0.38)`
   for (let y = 34; y < W; y += 58) ctx.fillRect(0, y, W, 4)
   for (let x = 26; x < W; x += 88) ctx.fillRect(x, 0, 5, W)
+  // Window grid — only for cities that opt in (their wall texture is also
+  // their emissive map, so lit windows glow without extra geometry). Rows
+  // of framed openings with a random lit/unlit mix: this is what makes a
+  // stone block read as a building instead of a slab.
+  if (win && win.length > 0) {
+    let wseed = 91 + winSeed * 137
+    const wr = () => (wseed = (wseed * 16807) % 2147483647) / 2147483647
+    const warm = win[0]
+    const cool = win[1] ?? win[0]
+    const cols = 5
+    const rows = 4
+    const ww = 30
+    const wh = 38
+    const gx = 14
+    const gy = 16
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = 12 + c * (ww + gx)
+        const y = 8 + r * (wh + gy)
+        // stone frame around the opening
+        ctx.fillStyle = 'rgba(0,0,0,0.42)'
+        ctx.fillRect(x - 3, y - 3, ww + 6, wh + 6)
+        const lit = wr() > 0.34
+        if (lit) {
+          ctx.fillStyle = wr() < litWarm ? warm : cool
+          ctx.globalAlpha = 0.55 + wr() * 0.45
+          ctx.fillRect(x, y, ww, wh)
+          ctx.globalAlpha = 1
+          // mullion cross so the glow reads as a window, not a bright brick
+          ctx.fillStyle = 'rgba(0,0,0,0.5)'
+          ctx.fillRect(x + ww / 2 - 1, y, 2, wh)
+          ctx.fillRect(x, y + wh / 2 - 1, ww, 2)
+        } else {
+          ctx.fillStyle = 'rgba(8,11,18,0.92)'
+          ctx.fillRect(x, y, ww, wh)
+        }
+      }
+    }
+  }
   // corner AO + top edge + subtle noise
   const ao = ctx.createLinearGradient(0, 0, 0, 256)
   ao.addColorStop(0, 'rgba(0,0,0,0.32)')
