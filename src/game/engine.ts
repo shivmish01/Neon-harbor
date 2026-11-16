@@ -12,7 +12,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { buildNightEnvironment, CinematicGradeShader } from './cinematic'
 import { getSkin, getTheme, ACHIEVEMENTS, DISTRICTS, districtAt, ENGINE_MUL, NITRO_REGEN_MUL, NITRO_DRAIN_MUL, TIRES_MUL, ARMOR_MUL, LAUNCH_MUL, HORN_RANGE, WORLD_ZONES, zoneAt, breakdownById, rollBreakdown, breakdownCost, breakdownMuls, type WorldZone } from './content'
-import { CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, districtsOwned } from './crews'
+import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, districtsOwned } from './crews'
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
 import { Synth } from './audio'
 import { cloneCar, cloneCharacter, CITY_BY_KIND, type GameAssets } from './assets'
@@ -505,6 +505,11 @@ export class GameEngine {
   private heli: { group: THREE.Group; rotor: THREE.Mesh; spot: THREE.SpotLight; cone: THREE.Mesh; glow: THREE.Mesh } | null = null
   private heliOn = false
   private heliToastDone = false
+  // Turf wars made visible: a crew HQ beacon per outer district + crew cars
+  // patrolling their home turf. Owned districts repaint in the player's glow.
+  private crewBeacons: { district: string; group: THREE.Group; beamMat: THREE.MeshBasicMaterial; ringMat: THREE.MeshBasicMaterial; ownedPainted: boolean }[] = []
+  private crewCars: { group: THREE.Group; pos: THREE.Vector3; heading: number; wp: THREE.Vector3; district: string; bob: number; wpT: number; repainted: boolean }[] = []
+  private crewWorldCd = 0
   private smoke: { sprite: THREE.Sprite; life: number; max: number }[] = []
 
   // Street cred chain multiplier (legacy cash chain — small cash toasts)
@@ -709,6 +714,7 @@ export class GameEngine {
     this.spawnContractMarker()
     this.spawnContractMarker()
     this.spawnContractMarker()
+    this.setupCrewWorld()
     // Phase 1 step 4: post the Night Shift goal set (rolls one for old saves)
     this.ensureShift()
     this.buildLandmarks()
@@ -6205,6 +6211,7 @@ export class GameEngine {
     this.updateCred(dt)
     this.updateGhost(dt)
     this.updateContractMarkers()
+    this.updateCrewWorld(dt)
     this.updateSmoke(dt)
     this.updatePedestrians(dt)
     this.updateBirds(dt)
@@ -9527,6 +9534,152 @@ export class GameEngine {
           this.ramToastCd = 5
         }
       }
+    }
+  }
+
+  // =============== CREW WORLD (turf made visible) ===============
+  /** One HQ beacon per crew district + two crew cars patrolling each district.
+   *  Drive into a beacon to take the crew's next challenge; owned turf
+   *  repaints in the player's glow — the city physically reacts. */
+  private setupCrewWorld(): void {
+    const rand = seededRand(424242)
+    const crewModels = ['sedan-sports', 'hatchback-sports', 'suv-luxury', 'race']
+    for (const crew of CREWS) {
+      const d = DISTRICTS.find((dd) => dd.id === crew.district)
+      if (!d) continue
+      // Beacon on an open road inside the district (missionDistrictHint routes openPoint)
+      this.missionDistrictHint = crew.district
+      const p = this.openPoint(rand, new THREE.Vector3((d.minX + d.maxX) / 2, 0, (d.minZ + d.maxZ) / 2), 40)
+      this.missionDistrictHint = null
+      const col = new THREE.Color(crew.color)
+      const group = new THREE.Group()
+      const beamMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 30, 14, 1, true), beamMat)
+      beam.position.y = 15
+      const ringMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.4, 3.4, 28), ringMat)
+      ring.rotation.x = -Math.PI / 2
+      ring.position.y = 0.15
+      // crew pennant: a small rotating diamond so the beacon reads as a HQ
+      const pennant = new THREE.Mesh(new THREE.OctahedronGeometry(0.9), new THREE.MeshStandardMaterial({ color: 0x111827, emissive: col, emissiveIntensity: 1.6, roughness: 0.4 }))
+      pennant.position.y = 6.5
+      group.add(beam, ring, pennant)
+      group.position.copy(p)
+      this.scene.add(group)
+      this.crewBeacons.push({ district: crew.district, group, beamMat, ringMat, ownedPainted: false })
+
+      // Two crew cars on home-turf patrol
+      for (let k = 0; k < 2; k++) {
+        const model = crewModels[Math.floor(rand() * crewModels.length)]
+        const g = cloneCar(this.assets, model, col.getHex())
+        // crew glow strips
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: col }))
+        strip.position.set(0, 0.32, 2.1)
+        g.add(strip)
+        const spawn = this.openPoint(rand, p, 30)
+        g.position.copy(spawn)
+        this.scene.add(g)
+        this.crewCars.push({
+          group: g, pos: spawn.clone(), heading: rand() * Math.PI * 2,
+          wp: this.openPoint(rand, spawn, 60),
+          district: crew.district, bob: rand() * 10, wpT: 8 + rand() * 6, repainted: false,
+        })
+      }
+    }
+  }
+
+  private updateCrewWorld(dt: number): void {
+    this.crewWorldCd = Math.max(0, this.crewWorldCd - dt)
+    const save = this.hooks.getSave()
+    const glow = getSkin(save.skin).glow
+
+    for (const b of this.crewBeacons) {
+      const owned = districtOwned(save.crews, b.district)
+      if (owned && !b.ownedPainted) {
+        b.ownedPainted = true
+        const col = new THREE.Color(glow)
+        b.beamMat.color.copy(col)
+        b.ringMat.color.copy(col)
+        b.group.traverse((o) => {
+          const m = o as THREE.Mesh
+          if (m.isMesh && (m.material as THREE.MeshStandardMaterial).emissive) {
+            ;(m.material as THREE.MeshStandardMaterial).emissive.copy(col)
+          }
+        })
+      }
+      // pulse
+      const ring = b.group.children[1]
+      ring.scale.setScalar(1 + 0.15 * Math.sin(this.time * 3))
+      b.group.children[2].rotation.y += dt * 1.4
+      // drive-in activation
+      const d = Math.hypot(this.pos.x - b.group.position.x, this.pos.z - b.group.position.z)
+      if (d < 8 && !this.mission && !this.busted && !this.wrecked && this.crewWorldCd <= 0) {
+        this.crewWorldCd = 6
+        if (owned) {
+          const dn = DISTRICTS.find((dd) => dd.id === b.district)?.name ?? 'This district'
+          this.hooks.onToast(`👑 ${dn} is your turf — contracts here pay +${Math.round(HOME_TURF_BONUS * 100)}%`, 'good')
+        } else {
+          this.startCrewChallenge(b.district)
+        }
+      }
+    }
+
+    // crew cars patrol their district; taken turf runs in your colours
+    for (const c of this.crewCars) {
+      if (districtOwned(save.crews, c.district) && !c.repainted) {
+        c.repainted = true
+        const col = new THREE.Color(glow)
+        c.group.traverse((o) => {
+          const m = o as THREE.Mesh
+          if (!m.isMesh || !m.material) return
+          const mats = Array.isArray(m.material) ? m.material : [m.material]
+          for (const mm of mats) {
+            const sm = mm as THREE.MeshStandardMaterial
+            if (sm.emissive) sm.emissive = sm.emissive.clone().lerp(col, 0.75)
+            else if (sm.color && (mm as THREE.MeshBasicMaterial).isMeshBasicMaterial) sm.color.copy(col)
+          }
+        })
+      }
+      c.wpT -= dt
+      const toWp = new THREE.Vector3().subVectors(c.wp, c.pos)
+      toWp.y = 0
+      if (toWp.length() < 7 || c.wpT <= 0) {
+        const d = DISTRICTS.find((dd) => dd.id === c.district)
+        this.missionDistrictHint = c.district
+        c.wp = this.openPoint(Math.random, c.pos, 70)
+        this.missionDistrictHint = null
+        c.wpT = 9 + Math.random() * 7
+        void d
+      }
+      const desired = Math.atan2(toWp.x, toWp.z)
+      let diff = desired - c.heading
+      while (diff > Math.PI) diff -= Math.PI * 2
+      while (diff < -Math.PI) diff += Math.PI * 2
+      c.heading += THREE.MathUtils.clamp(diff, -1.2 * dt, 1.2 * dt)
+      // stay on roads inside blocks (same trick as cruisers)
+      const rx = ((c.pos.x + HALF) % CELL + CELL) % CELL
+      const rz = ((c.pos.z + HALF) % CELL + CELL) % CELL
+      if (rx >= ROAD && rz >= ROAD) {
+        const snap = Math.abs(Math.sin(c.heading)) > Math.abs(Math.cos(c.heading)) ? Math.PI / 2 : 0
+        const snapped = Math.sin(c.heading) * Math.cos(snap) >= 0 ? snap : -snap
+        let d2 = snapped - c.heading
+        while (d2 > Math.PI) d2 -= Math.PI * 2
+        while (d2 < -Math.PI) d2 += Math.PI * 2
+        c.heading += d2 * Math.min(dt * 4, 1)
+      }
+      const speed = 9.5 + Math.sin(this.time * 0.5 + c.bob) * 1.5
+      c.pos.x += Math.sin(c.heading) * speed * dt
+      c.pos.z += Math.cos(c.heading) * speed * dt
+      c.pos.x = THREE.MathUtils.clamp(c.pos.x, -HALF + 4, HALF - 4)
+      c.pos.z = THREE.MathUtils.clamp(c.pos.z, -HALF + 4, HALF - 4)
+      // never sit inside the player
+      const pd = Math.hypot(this.pos.x - c.pos.x, this.pos.z - c.pos.z)
+      if (pd < 3 && this.pos.y < 2) {
+        c.pos.x -= (this.pos.x - c.pos.x) / Math.max(pd, 0.01) * (3 - pd)
+        c.pos.z -= (this.pos.z - c.pos.z) / Math.max(pd, 0.01) * (3 - pd)
+      }
+      c.group.position.copy(c.pos)
+      c.group.rotation.y = c.heading
     }
   }
 
