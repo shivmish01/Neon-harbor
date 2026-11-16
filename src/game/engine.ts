@@ -49,7 +49,7 @@ export interface HudState {
   /** true when a chaser (drone/cruiser) is close but hasn't grabbed you yet — HUD shows escape advice */
   pursued: boolean
   /** Sci-fi pursuit sequence: live while a chase runs (null otherwise). */
-  pursuit: { t: number; stars: number; nearest: number; close: boolean } | null
+  pursuit: { t: number; stars: number; nearest: number; close: boolean; airUnit: boolean } | null
   /** True for ~3s right after the pursuit is lost (evaded banner). */
   evaded: boolean
   /** Arrest booking details while busted (sci-fi ARRESTED card). */
@@ -498,6 +498,13 @@ export class GameEngine {
   private pickups: { kind: 'nitro' | 'repair' | 'cash'; mesh: THREE.Group; active: boolean; respawn: number }[] = []
   private landmarks: { name: string; pos: THREE.Vector3; found: boolean; mesh: THREE.Group }[] = []
   private cruisers: { mesh: THREE.Group; barL: THREE.Mesh; barR: THREE.Mesh; pos: THREE.Vector3; vel: THREE.Vector3; wp: THREE.Vector3; heading: number; bob: number }[] = []
+  // Heat escalation — ★2.5+: roadblocks on your route; ★3.5+: the air unit.
+  private roadblocks: { group: THREE.Group; axis: 'x' | 'z'; lane: number; at: number; barriers: { mesh: THREE.Mesh; alive: boolean; vx: number; vz: number; vy: number; spin: number }[] }[] = []
+  private roadblockCd = 0
+  private roadblockToastDone = false
+  private heli: { group: THREE.Group; rotor: THREE.Mesh; spot: THREE.SpotLight; cone: THREE.Mesh; glow: THREE.Mesh } | null = null
+  private heliOn = false
+  private heliToastDone = false
   private smoke: { sprite: THREE.Sprite; life: number; max: number }[] = []
 
   // Street cred chain multiplier (legacy cash chain — small cash toasts)
@@ -6212,6 +6219,7 @@ export class GameEngine {
     this.updateDistricts(dt)
     this.updateWorldCircuit(dt)
     this.updateDronesAndHeat(dt)
+    this.updateEscalation(dt)
     // Horn & scream cooldowns
     this.hornCd = Math.max(0, this.hornCd - dt)
     this.screamCd = Math.max(0, this.screamCd - dt)
@@ -7629,7 +7637,10 @@ export class GameEngine {
     if (heatAllowed && speeding && effNearest < 45 && !this.busted) {
       this.heat = Math.min(5, this.heat + dt * 0.55)
     } else if (effNearest > 60 || !chased) {
-      this.heat = Math.max(0, this.heat - dt * 0.28)
+      // The air unit's spotlight pins your heat: cooling crawls unless you're
+      // outrunning it (26+ m/s ≈ 95 km/h) or it has been called off.
+      const decayMul = this.heliOn && sp < 26 ? 0.15 : 1
+      this.heat = Math.max(0, this.heat - dt * 0.28 * decayMul)
     }
     // First-ever chase stays a ★1 lesson, no matter what bumps into you
     if (firstEverChase && this.heat > 1.99) this.heat = 1.99
@@ -7668,8 +7679,9 @@ export class GameEngine {
 
     // Busted meter: chased + slow + close (drones OR cruisers can box you in).
     // No grab during a player's first-ever chase — ★1 is the whole lesson.
-    const grabbed = nearest < 5.5 || this.cruiserNearest < 5
-    if (this.heat >= 1 && grabbed && sp < 9 && !this.busted && !firstEverChase) {
+    const grabbed = nearest < 5.5 || this.cruiserNearest < 5 || (this.heliOn && sp < 12)
+    const grabSpeed = this.heliOn ? 12 : 9
+    if (this.heat >= 1 && grabbed && sp < grabSpeed && !this.busted && !firstEverChase) {
       this.bustedMeter += dt
       if (this.escapeHintCd <= 0) {
         this.hooks.onToast('BOXED IN — reverse + steer hard, or hit the handbrake to swing out!', 'info')
@@ -8778,7 +8790,7 @@ export class GameEngine {
         : null,
       pursued: this.heat >= 1 && !this.busted && chasedClose,
       pursuit: this.pursuitT >= 0
-        ? { t: this.pursuitT, stars: Math.floor(this.heat), nearest: Math.round(this.cruiserNearest), close: chasedClose }
+        ? { t: this.pursuitT, stars: Math.floor(this.heat), nearest: Math.round(this.cruiserNearest), close: chasedClose, airUnit: this.heliOn }
         : null,
       evaded: this.evadedT >= 0 && this.evadedT < 3.2,
       arrest: this.busted ? this.lastArrest : null,
@@ -9514,6 +9526,215 @@ export class GameEngine {
           this.ramToastCd = 5
         }
       }
+    }
+  }
+
+  // =============== HEAT ESCALATION (roadblocks + air unit) ===============
+  /** ★2.5+ — the patrol radios ahead and barriers go up on your route.
+   *  ★3.5+ — the air unit tracks you from above; its spotlight keeps heat
+   *  from cooling unless you outrun it or get off the open road. */
+  private ensureHeli(): void {
+    if (this.heli) return
+    const g = new THREE.Group()
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x151a22, roughness: 0.5, metalness: 0.6 })
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.5, 4.6), bodyMat)
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.8, 1.6), new THREE.MeshStandardMaterial({ color: 0x0b0f16, roughness: 0.2, metalness: 0.8 }))
+    canopy.position.set(0, 0.35, 1.4)
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 3.4), bodyMat)
+    tail.position.set(0, 0.25, -3.6)
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.3, 0.8), bodyMat)
+    fin.position.set(0, 0.8, -4.9)
+    const rotor = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.06, 0.5), new THREE.MeshBasicMaterial({ color: 0x9aa6b8, transparent: true, opacity: 0.55 }))
+    rotor.position.y = 1.05
+    const skidL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 3.4), bodyMat)
+    skidL.position.set(-0.85, -0.95, 0)
+    const skidR = skidL.clone()
+    skidR.position.x = 0.85
+    g.add(body, canopy, tail, fin, rotor, skidL, skidR)
+    // Tracking spotlight: real light + a visible volumetric-ish cone
+    const spot = new THREE.SpotLight(0xfff2cc, 80, 70, 0.26, 0.55, 1.1)
+    spot.position.set(0, -0.6, 0.6)
+    g.add(spot, spot.target)
+    const coneH = 36
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(7.5, coneH, 20, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfff2cc, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
+    )
+    cone.position.y = -coneH / 2
+    spot.add(cone)
+    // Red flashing belly glow
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2233 }))
+    glow.position.set(0, -0.85, 0)
+    g.add(glow)
+    g.visible = false
+    this.scene.add(g)
+    this.heli = { group: g, rotor, spot, cone, glow }
+  }
+
+  private spawnRoadblock(): void {
+    // Place on the road the player is most likely travelling: snap the lane to
+    // the nearest road centreline, drop the block 95–130m ahead of travel.
+    const travel = Math.abs(this.vel.x) > Math.abs(this.vel.z) ? 'x' : 'z'
+    const dir = travel === 'x' ? Math.sign(this.vel.x) || 1 : Math.sign(this.vel.z) || 1
+    const playerAlong = travel === 'x' ? this.pos.x : this.pos.z
+    const playerLane = travel === 'x' ? this.pos.z : this.pos.x
+    let laneIdx = Math.round((playerLane + HALF - ROAD / 2) / CELL)
+    laneIdx = Math.max(0, Math.min(N, laneIdx))
+    const lane = -HALF + ROAD / 2 + laneIdx * CELL
+    let at = playerAlong + dir * (95 + Math.random() * 35)
+    at = THREE.MathUtils.clamp(at, -HALF + 12, HALF - 12)
+    const group = new THREE.Group()
+    const stripeTex = (() => {
+      const c = document.createElement('canvas')
+      c.width = 64; c.height = 16
+      const g2 = c.getContext('2d')!
+      g2.fillStyle = '#e8720c'; g2.fillRect(0, 0, 64, 16)
+      g2.fillStyle = '#f5f0e6'
+      for (let i = 0; i < 4; i++) { g2.save(); g2.translate(i * 18, 0); g2.transform(1, 0, -0.5, 1, 0, 0); g2.fillRect(0, 0, 8, 16); g2.restore() }
+      const t = new THREE.CanvasTexture(c)
+      t.colorSpace = THREE.SRGBColorSpace
+      return t
+    })()
+    const barMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.7, emissive: 0xdd5500, emissiveIntensity: 0.25 })
+    const barriers: { mesh: THREE.Mesh; alive: boolean; vx: number; vz: number; vy: number; spin: number }[] = []
+    const halfRoad = ROAD / 2 + 2
+    for (let b = -2; b <= 2; b++) {
+      if (Math.random() < 0.18) continue // a gap to thread through
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.95, 0.42), barMat)
+      const off = b * (halfRoad / 2.2)
+      if (travel === 'x') mesh.position.set(at, 0.48, lane + off)
+      else mesh.position.set(lane + off, 0.48, at)
+      mesh.castShadow = true
+      group.add(mesh)
+      barriers.push({ mesh, alive: true, vx: 0, vz: 0, vy: 0, spin: 0 })
+    }
+    // Parked cruiser behind the line, angled across the lane, lights flashing
+    const cop = cloneCar(this.assets, 'police')
+    const bb = new THREE.Box3().setFromObject(cop)
+    const len = bb.max.z - bb.min.z
+    const s = len > 0.01 ? 4.6 / len : 1
+    cop.scale.setScalar(s)
+    cop.position.y = -bb.min.y * s
+    const copG = new THREE.Group()
+    copG.add(cop)
+    const barL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.16, 0.36), new THREE.MeshBasicMaterial({ color: 0xff2233 }))
+    barL.position.set(-0.33, (bb.max.y) * s + 0.18, 0)
+    const barR = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.16, 0.36), new THREE.MeshBasicMaterial({ color: 0x2244ff }))
+    barR.position.set(0.33, (bb.max.y) * s + 0.18, 0)
+    copG.add(barL, barR)
+    copG.userData.bars = [barL, barR]
+    const back = at - dir * 7
+    if (travel === 'x') { copG.position.set(back, 0, lane); copG.rotation.y = Math.PI / 2 - dir * 0.5 }
+    else { copG.position.set(lane, 0, back); copG.rotation.y = -dir * 0.5 }
+    group.add(copG)
+    this.scene.add(group)
+    this.roadblocks.push({ group, axis: travel, lane, at, barriers })
+    this.roadblockCd = 7
+  }
+
+  private clearRoadblocks(): void {
+    for (const rb of this.roadblocks) this.scene.remove(rb.group)
+    this.roadblocks = []
+  }
+
+  private updateEscalation(dt: number): void {
+    this.roadblockCd = Math.max(0, this.roadblockCd - dt)
+    const sp = this.vel.length()
+
+    // ---- Roadblocks ----
+    const roadblocksOn = this.heat >= 2.5 && !this.busted && !this.wrecked && this.heatAllowed
+    if (roadblocksOn) {
+      if (!this.roadblockToastDone) {
+        this.roadblockToastDone = true
+        this.hooks.onToast('ROADBLOCK DEPLOYED ★★ — barriers ahead on your route. Thread the gap or slam through!', 'warn')
+      }
+      // Respawn any block the player has left far behind
+      for (let i = this.roadblocks.length - 1; i >= 0; i--) {
+        const rb = this.roadblocks[i]
+        const d = Math.hypot(this.pos.x - (rb.axis === 'x' ? rb.at : rb.lane), this.pos.z - (rb.axis === 'x' ? rb.lane : rb.at))
+        if (d > 170) {
+          this.scene.remove(rb.group)
+          this.roadblocks.splice(i, 1)
+        }
+      }
+      if (this.roadblocks.length < 2 && this.roadblockCd <= 0) this.spawnRoadblock()
+    } else {
+      this.roadblockToastDone = false
+      if (this.roadblocks.length > 0) this.clearRoadblocks()
+    }
+
+    // Barrier physics + collision
+    for (const rb of this.roadblocks) {
+      const bars = rb.group.userData.bars as THREE.Mesh[] | undefined
+      if (bars) {
+        const flash = Math.floor(this.time * 3) % 2 === 0
+        ;(bars[0].material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff3355 : 0x550f16)
+        ;(bars[1].material as THREE.MeshBasicMaterial).color.setHex(flash ? 0x5577ff : 0x111d66)
+      }
+      for (const b of rb.barriers) {
+        if (!b.alive) {
+          // knocked barrier tumbles away and sinks
+          b.mesh.position.x += b.vx * dt
+          b.mesh.position.z += b.vz * dt
+          b.mesh.position.y += b.vy * dt
+          b.vy -= 22 * dt
+          b.mesh.rotation.x += b.spin * dt
+          b.mesh.rotation.z += b.spin * 0.7 * dt
+          if (b.mesh.position.y < -1.5) b.mesh.visible = false
+          continue
+        }
+        const dx = this.pos.x - b.mesh.position.x
+        const dz = this.pos.z - b.mesh.position.z
+        if (Math.abs(dx) < 1.25 && Math.abs(dz) < 1.25 && this.pos.y < 1.6 && sp > 3 && !this.busted) {
+          b.alive = false
+          const k = Math.min(sp, 30)
+          b.vx = -dx * 2 + this.vel.x * 0.55
+          b.vz = -dz * 2 + this.vel.z * 0.55
+          b.vy = 4 + k * 0.18
+          b.spin = 6 + Math.random() * 6
+          this.vel.multiplyScalar(sp > 14 ? 0.55 : 0.3)
+          this.damage = Math.min(100, this.damage + 6 + k * 0.35)
+          this.shake = Math.min(this.shake + 0.5, 1)
+          this.heat = Math.min(5, this.heat + 0.25)
+          this.synth.thud()
+          this.emitPuff(b.mesh.position.x, 0.7, b.mesh.position.z, 0xffaa55, 1.6, 0.5, true)
+          this.hooks.onToast('BARRIER HIT — car damaged!', 'warn')
+        }
+      }
+    }
+
+    // ---- Air unit ----
+    const wantHeli = this.heat >= 3.5 && !this.busted && !this.wrecked && this.heatAllowed
+    if (wantHeli && !this.heliOn) {
+      this.ensureHeli()
+      if (this.heli) {
+        this.heli.group.visible = true
+        this.heli.group.position.set(this.pos.x - 30, 38, this.pos.z - 30)
+        this.heliOn = true
+        if (!this.heliToastDone) {
+          this.heliToastDone = true
+          this.hooks.onToast('AIR UNIT TRACKING ★★★★ — its spotlight pins your heat. Stay fast or get out of the open!', 'warn')
+        }
+      }
+    } else if (!wantHeli && this.heliOn) {
+      this.heliOn = false
+      this.heliToastDone = false
+      if (this.heli) this.heli.group.visible = false
+    }
+    if (this.heliOn && this.heli) {
+      const h = this.heli
+      // Lazy pursuit overhead — fast enough to stay with you, slow enough to feel hunted
+      const targetX = this.pos.x - this.vel.x * 0.8
+      const targetZ = this.pos.z - this.vel.z * 0.8
+      h.group.position.x += (targetX - h.group.position.x) * Math.min(dt * 1.1, 1)
+      h.group.position.z += (targetZ - h.group.position.z) * Math.min(dt * 1.1, 1)
+      h.group.position.y = 36 + Math.sin(this.time * 1.7) * 1.2
+      h.group.rotation.y = Math.atan2(this.pos.x - h.group.position.x, this.pos.z - h.group.position.z)
+      h.rotor.rotation.y += dt * 28
+      // Spotlight leads the car slightly
+      h.spot.target.position.set(this.pos.x - h.group.position.x, -h.group.position.y, this.pos.z - h.group.position.z)
+      h.spot.target.updateMatrixWorld()
+      ;(h.glow.material as THREE.MeshBasicMaterial).color.setHex(Math.floor(this.time * 2.5) % 2 === 0 ? 0xff2233 : 0x550f16)
     }
   }
 

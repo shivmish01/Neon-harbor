@@ -1771,6 +1771,11 @@ export default function App() {
                 <div className="text-[10px] text-slate-300 mt-1 font-mono">
                   NEAREST UNIT <b className="text-white">{hud.pursuit.nearest >= 900 ? '—' : `${hud.pursuit.nearest}m`}</b>
                 </div>
+                {hud.pursuit.airUnit && (
+                  <div className="text-[10px] tracking-[0.18em] text-amber-300 font-black mt-0.5 animate-pulse">
+                    🚁 AIR UNIT — STAY FAST OR HIDE!
+                  </div>
+                )}
                 {hud.pursuit.close && (
                   <div className="text-[10px] tracking-[0.2em] text-red-300 font-black mt-0.5 animate-pulse">
                     {isTouch ? 'SAVE YOURSELF — MASH DRIFT!' : 'SAVE YOURSELF — MASH SPACE!'}
