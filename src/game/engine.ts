@@ -341,7 +341,7 @@ export class GameEngine {
   /** One true shadow-casting headlight — lights the road surface ahead at night. */
   private headSpot: THREE.SpotLight
   private wheels: THREE.Mesh[] = []
-  private taillightMat = new THREE.MeshBasicMaterial({ color: 0x881122 })
+  private taillightMat = new THREE.MeshBasicMaterial({ color: 0xcc2233 })
   private flameL: THREE.Mesh
   private flameR: THREE.Mesh
   private trailGeom = new THREE.BufferGeometry()
@@ -628,13 +628,13 @@ export class GameEngine {
     // Car headlight spots (created here, targets added later)
     // Tamed: the old 60/85 intensities blew out through bloom into a white
     // wall ahead of the car — players couldn't see the road at night.
-    this.headL = new THREE.SpotLight(0xcfe8ff, 22, 46, 0.5, 0.85, 1.6)
-    this.headR = new THREE.SpotLight(0xcfe8ff, 22, 46, 0.5, 0.85, 1.6)
+    this.headL = new THREE.SpotLight(0xdce9ff, 30, 55, 0.42, 0.45, 1.5)
+    this.headR = new THREE.SpotLight(0xdce9ff, 30, 55, 0.42, 0.45, 1.5)
     // Phones keep only the main beam: two extra spot lights cost every pixel
     if (this.lowPower) { this.headL.visible = false; this.headR.visible = false }
     this.scene.add(this.headL, this.headL.target, this.headR, this.headR.target)
     // The one real beam: shadow-casting, lights the tarmac ahead of the car
-    this.headSpot = new THREE.SpotLight(0xfff3d6, 34, 40, 0.38, 0.9, 1.4)
+    this.headSpot = new THREE.SpotLight(0xe8f1ff, 60, 55, 0.32, 0.4, 1.3)
     // A second shadow map re-draws the whole nearby scene again — desktop only
     this.headSpot.castShadow = !this.lowPower
     this.headSpot.shadow.mapSize.set(1024, 1024)
@@ -5489,16 +5489,29 @@ export class GameEngine {
       this.neonStrips.push(strip)
     }
 
-    // Headlight pools — warm light thrown on the tarmac ahead of the car
-    const poolGeom = new THREE.PlaneGeometry(3.0, 5.2)
-    const poolMat = new THREE.MeshBasicMaterial({ color: 0xffe9b0, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false })
+    // Headlight pools — cold LED throw on the tarmac, long and defined
+    // (John Wick spec: crisp white, sharp edges, nothing warm or fuzzy)
+    const poolGeom = new THREE.PlaneGeometry(2.3, 6.6)
+    const poolMat = new THREE.MeshBasicMaterial({ color: 0xdcecff, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false })
     const poolL = new THREE.Mesh(poolGeom, poolMat)
-    poolL.position.set(-0.55, 0.045, 3.2)
+    poolL.position.set(-0.55, 0.045, 3.9)
     poolL.rotation.x = -Math.PI / 2
     const poolR = new THREE.Mesh(poolGeom, poolMat)
-    poolR.position.set(0.55, 0.045, 3.2)
+    poolR.position.set(0.55, 0.045, 3.9)
     poolR.rotation.x = -Math.PI / 2
     g.add(poolL, poolR)
+
+    // DRL blades — thin always-on LED light bars at the front + projector dots
+    const drlMat = new THREE.MeshBasicMaterial({ color: 0xf2f7ff })
+    const drlGeom = new THREE.BoxGeometry(0.82, 0.07, 0.06)
+    for (const side of [-1, 1]) {
+      const drl = new THREE.Mesh(drlGeom, drlMat)
+      drl.position.set(side * 0.56, 0.6, 2.3)
+      g.add(drl)
+      const projector = new THREE.Mesh(new THREE.CircleGeometry(0.09, 12), drlMat)
+      projector.position.set(side * 0.56, 0.48, 2.32)
+      g.add(projector)
+    }
 
     g.add(this.glowLight)
     this.glowLight.position.set(0, 0.3, 0)
@@ -6577,7 +6590,7 @@ export class GameEngine {
     }
 
     // Brake / boost light feedback
-    this.taillightMat.color.setHex((effThr !== null ? effThr < -0.12 : down) && !frozen ? 0xff5566 : 0x881122)
+    this.taillightMat.color.setHex((effThr !== null ? effThr < -0.12 : down) && !frozen ? 0xff8899 : 0xcc2233)
     this.flameL.visible = this.boosting
     this.flameR.visible = this.boosting
     if (this.boosting) {
