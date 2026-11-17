@@ -52,6 +52,8 @@ export interface HudState {
   pursuit: { t: number; stars: number; nearest: number; close: boolean; airUnit: boolean } | null
   /** True for ~3s right after the pursuit is lost (evaded banner). */
   evaded: boolean
+  /** Nearest unbeaten crew challenge — the game's "where do I go for depth" hook. */
+  crewNext: { x: number; z: number; dist: number; crew: string; step: number } | null
   /** Arrest booking details while busted (sci-fi ARRESTED card). */
   arrest: { fine: number; stars: number } | null
   /** first-time onboarding: current objective, or null when tutorial is finished */
@@ -570,7 +572,7 @@ export class GameEngine {
     this.renderer = renderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.25 : 1.5))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.14
+    this.renderer.toneMappingExposure = 1.15
     // Real-time shadows — the single biggest realism lift in the whole render
     this.renderer.shadowMap.enabled = true
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1600)
@@ -740,7 +742,7 @@ export class GameEngine {
   private setupCinematic(): void {
     // Neon environment reflections — makes asphalt, paint and water come alive
     this.scene.environment = buildNightEnvironment(this.renderer)
-    this.scene.environmentIntensity = 0.7
+    this.scene.environmentIntensity = 0.5
 
     // Stars — a sparse, dim field high above the city; hidden by day themes
     const COUNT = 1400
@@ -5850,7 +5852,7 @@ export class GameEngine {
       // night, slightly darker than the sunlit ground by day.
       walk: day ? 0x6b7683 : 0x55616f,
       // Warmer, more present streetlight pools on the night asphalt (#FFC16B).
-      pool: day ? 0 : 0.3,
+      pool: day ? 0 : 0.22,
     }
   }
 
@@ -8801,6 +8803,18 @@ export class GameEngine {
         ? { t: this.pursuitT, stars: Math.floor(this.heat), nearest: Math.round(this.cruiserNearest), close: chasedClose, airUnit: this.heliOn }
         : null,
       evaded: this.evadedT >= 0 && this.evadedT < 3.2,
+      crewNext: (() => {
+        let best: { x: number; z: number; dist: number; crew: string; step: number } | null = null
+        for (const b of this.crewBeacons) {
+          const crew = crewFor(b.district)
+          if (!crew || districtOwned(save.crews, b.district)) continue
+          const d = Math.round(Math.hypot(this.pos.x - b.group.position.x, this.pos.z - b.group.position.z))
+          if (!best || d < best.dist) {
+            best = { x: b.group.position.x, z: b.group.position.z, dist: d, crew: crew.name, step: crewRep(save.crews, b.district) }
+          }
+        }
+        return best
+      })(),
       arrest: this.busted ? this.lastArrest : null,
       tutorial,
       mission,
@@ -8989,6 +9003,27 @@ export class GameEngine {
         ctx.stroke()
       }
     }
+    // crew HQ beacons: crossed-swords markers on unbeaten turf, crown when yours
+    const crewSave = this.hooks.getSave()
+    for (const b of this.crewBeacons) {
+      const crew = crewFor(b.district)
+      if (!crew) continue
+      const owned = districtOwned(crewSave.crews, b.district)
+      const px = toPx(b.group.position.x)
+      const pz = toPx(b.group.position.z)
+      ctx.font = `bold ${Math.max(W * 0.045, 10)}px system-ui, sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      if (owned) {
+        ctx.globalAlpha = 0.75
+        ctx.fillText('👑', px, pz)
+        ctx.globalAlpha = 1
+      } else {
+        ctx.fillText('⚔️', px, pz)
+      }
+    }
+    ctx.textAlign = 'start'
+    ctx.textBaseline = 'alphabetic'
     ctx.fillStyle = '#ff3355'
     for (const d of this.drones) {
       ctx.beginPath()

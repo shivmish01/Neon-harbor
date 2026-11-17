@@ -69,9 +69,9 @@ export const CinematicGradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 0.85 },
-    uGrain: { value: 0.035 },
-    uCA: { value: 0.0014 },
+    uVignette: { value: 0.0 },
+    uGrain: { value: 0.0 },
+    uCA: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;

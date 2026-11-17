@@ -310,7 +310,7 @@ export const THEMES: Theme[] = [
     // near-black to readable charcoal #20242D, sky to deep navy #080F20 —
     // night stays moody but roads, markings and props no longer crush to black.
     sky: 0x080f20, fog: 0x101a30, fogDensity: 0.006,
-    ambient: 0x4a5c88, ambientIntensity: 1.85, moon: 0x9cc0ff, moonIntensity: 1.4,
+    ambient: 0x41527a, ambientIntensity: 1.55, moon: 0x9cc0ff, moonIntensity: 1.1,
     ground: 0x20242d, water: 0x0d2c40, rain: true,
   },
   {

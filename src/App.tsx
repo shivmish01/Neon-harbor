@@ -1265,6 +1265,15 @@ export default function App() {
                 <>Free roam — drive into a <span className="text-cyan-300">colored beacon</span> for a job, or visit the <span className="text-cyan-300">garage</span> for the full board</>
               </div>
             )}
+            {/* CREW WAR guidance — always points at the nearest unbeaten turf */}
+            {hud.crewNext && !hud.mission && (
+              <div className="hud-panel text-center text-[12px] mt-1.5 border-amber-400/50">
+                <span className="text-amber-300 font-bold">⚔ {hud.crewNext.crew} hold this city</span>
+                <span className="text-slate-300"> — challenge {hud.crewNext.step + 1}/5 · </span>
+                <span className="text-white font-bold">{hud.crewNext.dist >= 1000 ? (hud.crewNext.dist / 1000).toFixed(1) + ' km' : hud.crewNext.dist + ' m'}</span>
+                <span className="text-slate-400"> · follow the ⚔️ on the map</span>
+              </div>
+            )}
 
             {/* FIRST NIGHT objective — compact notification pill; ✕ dismisses for this run */}
             {hud.tutorial && !tutorialHidden && (
