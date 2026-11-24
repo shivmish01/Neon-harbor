@@ -628,13 +628,13 @@ export class GameEngine {
     // Car headlight spots (created here, targets added later)
     // Tamed: the old 60/85 intensities blew out through bloom into a white
     // wall ahead of the car — players couldn't see the road at night.
-    this.headL = new THREE.SpotLight(0xdce9ff, 30, 55, 0.42, 0.45, 1.5)
-    this.headR = new THREE.SpotLight(0xdce9ff, 30, 55, 0.42, 0.45, 1.5)
+    this.headL = new THREE.SpotLight(0xeef1f2, 42, 70, 0.47, 0.65, 1.3)
+    this.headR = new THREE.SpotLight(0xeef1f2, 42, 70, 0.47, 0.65, 1.3)
     // Phones keep only the main beam: two extra spot lights cost every pixel
     if (this.lowPower) { this.headL.visible = false; this.headR.visible = false }
     this.scene.add(this.headL, this.headL.target, this.headR, this.headR.target)
     // The one real beam: shadow-casting, lights the tarmac ahead of the car
-    this.headSpot = new THREE.SpotLight(0xe8f1ff, 60, 55, 0.32, 0.4, 1.3)
+    this.headSpot = new THREE.SpotLight(0xf0f1ea, 60, 75, 0.34, 0.55, 1.1)
     // A second shadow map re-draws the whole nearby scene again — desktop only
     this.headSpot.castShadow = !this.lowPower
     this.headSpot.shadow.mapSize.set(1024, 1024)
@@ -5489,15 +5489,14 @@ export class GameEngine {
       this.neonStrips.push(strip)
     }
 
-    // Headlight pools — cold LED throw on the tarmac, long and defined
-    // (John Wick spec: crisp white, sharp edges, nothing warm or fuzzy)
-    const poolGeom = new THREE.PlaneGeometry(2.3, 6.6)
-    const poolMat = new THREE.MeshBasicMaterial({ color: 0xdcecff, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false })
+    // Headlight pools — bright white throw on the tarmac, long and defined
+    const poolGeom = new THREE.PlaneGeometry(2.6, 8.5)
+    const poolMat = new THREE.MeshBasicMaterial({ color: 0xedece0, transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false })
     const poolL = new THREE.Mesh(poolGeom, poolMat)
-    poolL.position.set(-0.55, 0.045, 3.9)
+    poolL.position.set(-0.55, 0.045, 4.4)
     poolL.rotation.x = -Math.PI / 2
     const poolR = new THREE.Mesh(poolGeom, poolMat)
-    poolR.position.set(0.55, 0.045, 3.9)
+    poolR.position.set(0.55, 0.045, 4.4)
     poolR.rotation.x = -Math.PI / 2
     g.add(poolL, poolR)
 
@@ -5763,11 +5762,11 @@ export class GameEngine {
       this.car.add(this.headL, this.headL.target, this.headR, this.headR.target)
       this.headL.position.set(-0.7, 0.7, 2.2)
       this.headR.position.set(0.7, 0.7, 2.2)
-      this.headL.target.position.set(-0.7, 0.2, 30)
-      this.headR.target.position.set(0.7, 0.2, 30)
+      this.headL.target.position.set(-0.7, 0.2, 38)
+      this.headR.target.position.set(0.7, 0.2, 38)
       this.car.add(this.headSpot, this.headSpot.target)
       this.headSpot.position.set(0, 1.05, 2.3)
-      this.headSpot.target.position.set(0, 0.1, 30)
+      this.headSpot.target.position.set(0, 0.1, 40)
     }
   }
 
@@ -5849,7 +5848,7 @@ export class GameEngine {
       // they still glow through at the lower intensity.
       cityEm: day ? 0.1 : 0.24,
       skyEm: day ? 0.12 : 0.55,
-      headSpot: day ? 0 : 260,
+      headSpot: day ? 0 : 420,
       winColor: day ? 0x46566e : 0xffffff,
       lens: day ? 0x9aa6ad : 0xffe2b0,
       glow: day ? 0 : 0.35,
