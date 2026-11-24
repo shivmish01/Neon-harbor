@@ -214,6 +214,9 @@ interface TrafficCar {
   yieldT: number
   /** world-circuit city this car belongs to — only the active city's cars drive */
   zone: string
+  /** vice steal: what this car is, so the player can jack it (N) */
+  style: string
+  color: number
 }
 
 type Mission =
@@ -4530,6 +4533,11 @@ export class GameEngine {
 
   /** real-time seconds of kill-cam slow motion left after the explosion */
   private slowmoT = 0
+  /** Vice car-jacking: the traffic car the player is currently driving
+      (null = their own garage car). Cleared when they visit the garage. */
+  private stolen: { style: string; color: number } | null = null
+  private stealHeld = false
+  private stealHintAt = 0
   /** beach hint: edge-trigger + 45s cooldown so the toast never nags */
   private onSand = false
   private sandHintT = 0
@@ -5524,12 +5532,21 @@ export class GameEngine {
   /** Swap the player car body for the skin's real 3D model (Kenney car kit). */
   private applyCarModel(): void {
     const skin = getSkin(this.hooks.getSave().skin)
-    const model = skin.model ?? 'sedan-sports'
+    // Vice steal: a jacked traffic car overrides the garage model + paint
+    const modelByStyle: Record<string, string> = {
+      sedan: 'sedan',
+      hatch: 'hatchback-sports',
+      van: 'van',
+      taxi: 'taxi',
+      sport: 'sedan-sports',
+    }
+    const model = this.stolen ? (modelByStyle[this.stolen.style] ?? 'sedan') : (skin.model ?? 'sedan-sports')
+    const body = this.stolen?.color ?? skin.body
     if (this.carModel) {
       this.car.remove(this.carModel)
       this.carModel = null
     }
-    const cm = cloneCar(this.assets, model, skin.body)
+    const cm = cloneCar(this.assets, model, model === 'taxi' ? undefined : body)
     // Normalize every model to the same road footprint (~4.4m), wheels on ground
     const bb = new THREE.Box3().setFromObject(cm)
     const len = bb.max.z - bb.min.z
@@ -5542,6 +5559,9 @@ export class GameEngine {
       if (m.isMesh) m.castShadow = true
     })
     this.carModel = cm
+    // Damage fade works off baseBodyColor — a stolen ride fades from ITS paint
+    this.baseBodyColor.setHex(body)
+    this.applyDamageLook()
   }
 
   // =============== SHARDS / DRONES / TRAFFIC ===============
@@ -5597,7 +5617,8 @@ export class GameEngine {
     for (let k = 0; k < trafficCount; k++) {
       const style = styles[k % styles.length]
       const palette = arch.trafficColors[style] ?? [0x8d99ae]
-      const g = this.makeTrafficCar(style, palette[Math.floor(rand() * palette.length)])
+      const color = palette[Math.floor(rand() * palette.length)]
+      const g = this.makeTrafficCar(style, color)
       const axis: 'x' | 'z' = rand() > 0.5 ? 'x' : 'z'
       const laneIdx = Math.floor(rand() * (N + 1))
       const lane = -HALF + ROAD / 2 + laneIdx * CELL + (rand() > 0.5 ? 2.6 : -2.6)
@@ -5612,7 +5633,7 @@ export class GameEngine {
       }
       g.visible = false
       this.scene.add(g)
-      this.traffic.push({ mesh: g, axis, lane, dir, speed: 0, cruise: 8 + rand() * 4, nmCooldown: 0, yieldT: 0, zone: zone.id })
+      this.traffic.push({ mesh: g, axis, lane, dir, speed: 0, cruise: 8 + rand() * 4, nmCooldown: 0, yieldT: 0, zone: zone.id, style, color })
     }
   }
 
@@ -5744,6 +5765,8 @@ export class GameEngine {
     const save = this.hooks.getSave()
     const skin = getSkin(save.skin)
     const theme = getTheme(save.theme)
+    // Back in your own car: the garage swaps a jacked ride for your loadout
+    this.stolen = null
     this.bodyMat.color.setHex(skin.body)
     this.baseBodyColor.setHex(skin.body)
     this.applyDamageLook() // re-apply fade if the car is already dented
@@ -6141,6 +6164,9 @@ export class GameEngine {
         // Kill-cam slow motion: the wreck explosion plays at quarter speed so
         // the player SEES the car die before the WRECKED card drops in.
         if (this.slowmoT > 0) { this.slowmoT -= dt; dt *= 0.25 }
+        // Vice bullet-time: hold B to stretch a drift or inspect a crash —
+        // same time scale as the kill-cam, player-controlled.
+        else if (this.keys.has('b') && !this.attract) dt *= 0.3
         this.time += dt
         this.update(dt)
       }
@@ -6440,6 +6466,12 @@ export class GameEngine {
     const hornNow = this.keys.has('h')
     if (hornNow && !this.hornHeld && !this.attract) this.hornBlast()
     this.hornHeld = hornNow
+
+    // Vice car-jacking: edge-detect N, jack a stopped/slow traffic car alongside
+    const stealNow = this.keys.has('n')
+    if (stealNow && !this.stealHeld && !this.attract) this.trySteal()
+    this.stealHeld = stealNow
+    this.updateStealHint()
 
     const dir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
     let s = this.vel.dot(dir)
@@ -6820,6 +6852,8 @@ export class GameEngine {
           // Hard hit: heavy crash sound, bigger spark burst, speed bleeds off
           this.synth.crash()
           this.vel.multiplyScalar(0.72)
+          // Vice crash-cam: a serious hit plays out in brief slow motion
+          if (impact > 10) this.slowmoT = Math.max(this.slowmoT, 0.8)
           for (let i = 0; i < 8; i++) {
             this.emitPuff(
               this.pos.x + nx * 1.6 + (Math.random() - 0.5),
@@ -7085,6 +7119,55 @@ export class GameEngine {
     }
   }
 
+  // =============== VICE CAR-JACKING ===============
+  /** Nearest jackable traffic car: same city, close alongside, slow enough to
+      bail out of your own car and take theirs. Buses and tuk-tuks are too
+      bespoke to drive — everything else on the road is fair game. */
+  private stealTarget(): TrafficCar | null {
+    if (this.pos.y > 2) return null
+    let best: TrafficCar | null = null
+    let bestD = 4.2 * 4.2
+    for (const t of this.traffic) {
+      if (t.zone !== this.lastZoneId) continue
+      if (t.style === 'bus' || t.style === 'tuk') continue
+      const dx = t.mesh.position.x - this.pos.x
+      const dz = t.mesh.position.z - this.pos.z
+      const d2 = dx * dx + dz * dz
+      if (d2 < bestD) { bestD = d2; best = t }
+    }
+    return best
+  }
+
+  trySteal(): void {
+    if (this.wrecked || this.busted || this.photoMode) return
+    if (this.mission) { this.hooks.onToast('Finish the job first — contracts don\'t ride in stolen cars', 'info'); return }
+    if (this.vel.length() * 3.6 > 30) return // too fast to bail out
+    const t = this.stealTarget()
+    if (!t) return
+    // Pull the driver out: the traffic car leaves the fleet, you take its ride
+    this.scene.remove(t.mesh)
+    const idx = this.traffic.indexOf(t)
+    if (idx >= 0) this.traffic.splice(idx, 1)
+    const ridx = this.rushCars.indexOf(t)
+    if (ridx >= 0) this.rushCars.splice(ridx, 1)
+    this.stolen = { style: t.style, color: t.color }
+    // A fresh ride is a fresh body — but a jacked car is never factory-perfect
+    this.damage = Math.min(this.damage * 0.35, 40)
+    this.applyCarModel()
+    this.synth.horn()
+    this.shake = Math.min(this.shake + 0.2, 0.85)
+    this.hooks.onToast(`You jacked a ${t.style === 'sport' ? 'sports sedan' : t.style}. Your own car is back at the garage — N to steal again, B for bullet time`, 'info')
+  }
+
+  /** Quiet proximity hint so players discover jacking without a wall of text. */
+  private updateStealHint(): void {
+    if (this.time < this.stealHintAt) return
+    this.stealHintAt = this.time + 5
+    if (this.mission || this.attract || this.wrecked || this.busted) return
+    if (this.vel.length() * 3.6 > 30) return
+    if (this.stealTarget()) this.hooks.onToast('Press N to steal this car', 'info')
+  }
+
   /** Police chopper spotlight: pins the car in a sweeping beam while a chase
       is on — pure Hollywood, sells the "save yourself" moment. */
   private updateChaseSpotlight(): void {
@@ -7348,6 +7431,8 @@ export class GameEngine {
           if (impact > 4) {
             this.shake = Math.min(this.shake + impact * 0.04, 0.8)
             this.synth.thud()
+            // Vice crash-cam: a heavy hit on traffic plays in brief slow motion
+            if (impact > 10) this.slowmoT = Math.max(this.slowmoT, 0.8)
             // Traffic dents only above ~25 km/h closing speed (Kimi's tuning
             // run: slow city bumps were bankrupting careful-but-bad drivers).
             if (impact > 7) { this.lastHitKmh = Math.round(impact * 3.6); this.lastHitCause = 'another car'; this.addDamage(impact * 0.3) }
@@ -7574,7 +7659,7 @@ export class GameEngine {
         g.rotation.y = dir > 0 ? 0 : Math.PI
       }
       this.scene.add(g)
-      const car: TrafficCar = { mesh: g, axis, lane, dir, speed: 0, cruise: 8 + Math.random() * 3, nmCooldown: 0, yieldT: 0, zone: this.lastZoneId }
+      const car: TrafficCar = { mesh: g, axis, lane, dir, speed: 0, cruise: 8 + Math.random() * 3, nmCooldown: 0, yieldT: 0, zone: this.lastZoneId, style, color: style === 'taxi' ? 0xf59e0b : cols[i % cols.length] }
       this.traffic.push(car)
       this.rushCars.push(car)
     }
