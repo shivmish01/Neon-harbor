@@ -6052,6 +6052,11 @@ export class GameEngine {
     // 'h' horn: direct blast here (covers touchTap from the mobile HORN button);
     // the keys-set edge detect in updateCar covers held keys — hornCd dedupes.
     if (k === 'h') this.hornBlast()
+    // BayDay core loop: F bails out on foot / interacts (enter car) while walking
+    if (k === 'f' && !this.paused && !this.attract) {
+      if (this.onFoot) this.footInteract()
+      else this.exitCar()
+    }
     if (k === 't' && !this.attract && !this.paused) this.skipTutorial()
     if (['arrowup', 'arrowdown', ' '].includes(k)) e.preventDefault()
   }
@@ -6443,6 +6448,8 @@ export class GameEngine {
 
   // =============== CAR PHYSICS ===============
   private updateCar(dt: number): void {
+    // On foot: the walker owns input, physics and the synced world position
+    if (this.onFoot) { this.updateOnFoot(dt); return }
     const save = this.hooks.getSave()
     this.pollGamepad()
     const effThr = this.padThrottle ?? this.analogThrottle // gamepad pedals beat touch joystick
@@ -7166,6 +7173,193 @@ export class GameEngine {
     if (this.mission || this.attract || this.wrecked || this.busted) return
     if (this.vel.length() * 3.6 > 30) return
     if (this.stealTarget()) this.hooks.onToast('Press N to steal this car', 'info')
+  }
+
+  // =============== ON FOOT (BayDay core loop) ===============
+  /** True while the player is walking the streets instead of driving. */
+  onFoot = false
+  private footMesh: THREE.Group | null = null
+  private footMixer: THREE.AnimationMixer | null = null
+  private footMove: THREE.AnimationAction | null = null
+  private footIdle: THREE.AnimationAction | null = null
+  private footVel = new THREE.Vector3()
+  private footHinted = false
+
+  /** Build the on-foot player character from the same rig as the crowd. */
+  private ensureFootMesh(): void {
+    if (this.footMesh) return
+    const keys = Object.keys(this.assets.chars)
+    if (keys.length === 0) return
+    const key = keys.includes('animated-human') ? 'animated-human' : keys[0]
+    const { obj, clips } = cloneCharacter(this.assets, key)
+    const bb = new THREE.Box3().setFromObject(obj)
+    const h = bb.max.y - bb.min.y
+    const s = h > 0.01 ? 1.78 / h : 1
+    obj.scale.setScalar(s)
+    obj.position.y = -bb.min.y * s
+    // Night-street look: hoodie tint so the player reads as "you" (kept light
+    // enough to stay visible on dark streets)
+    const tint = new THREE.Color(0x6a8ac0)
+    obj.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (m.isMesh) {
+        const mat = (m.material as THREE.MeshStandardMaterial).clone()
+        if (mat.color) mat.color = mat.color.clone().lerp(tint, 0.35)
+        m.material = mat
+      }
+    })
+    // Protagonist light: a soft cool key so the walker reads at night —
+    // BayDay has daylight; our night needs a little help on the hero
+    const footKey = new THREE.PointLight(0xbfd4ff, 1.4, 7, 1.6)
+    footKey.position.set(0.6, 2.6, -0.8)
+    obj.add(footKey)
+    const wrap = new THREE.Group()
+    wrap.add(obj)
+    this.scene.add(wrap)
+    this.footMesh = wrap
+    this.footMixer = new THREE.AnimationMixer(obj)
+    const moveClip = clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
+    const idleClip = clips.find((c) => /idle|stand/i.test(c.name)) ?? clips[0]
+    if (moveClip) { this.footMove = this.footMixer.clipAction(moveClip); this.footMove.play(); this.footMove.setEffectiveWeight(0) }
+    if (idleClip) { this.footIdle = this.footMixer.clipAction(idleClip); this.footIdle.play(); this.footIdle.setEffectiveWeight(1) }
+  }
+
+  /** Bail out of the car and hit the pavement (GTA-style F). */
+  exitCar(): void {
+    if (this.onFoot || this.attract || this.paused || this.wrecked || this.busted || this.photoMode) return
+    if (!this.hooks.getSave().tutorialDone || this.onboardingActive) { this.hooks.onToast('Finish your First Night before hitting the streets on foot', 'info'); return }
+    if (this.mission) { this.hooks.onToast('Finish the job first — no walking out on a contract', 'info'); return }
+    if (this.heat > 0.5) { this.hooks.onToast('Lose the heat first — bailing now means losing your car', 'warn'); return }
+    if (this.vel.length() * 3.6 > 25) { this.hooks.onToast('Too fast to bail — slow under 25 km/h', 'info'); return }
+    this.ensureFootMesh()
+    if (!this.footMesh) return
+    const side = new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading))
+    this.footMesh.position.copy(this.pos).addScaledVector(side, -1.6)
+    this.footMesh.position.y = 0
+    this.footMesh.rotation.y = this.heading
+    this.footMesh.visible = true
+    this.footVel.set(0, 0, 0)
+    this.onFoot = true
+    this.vel.set(0, 0, 0)
+    // Parked-car idle: engine off — underglow sinks to a quiet pulse, main
+    // beam dies (a parked car shouldn't whiteout the on-foot camera standing
+    // in its own hotspot), DRL blades stay lit like a real locked car
+    this.glowLight.intensity = 0.5
+    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.1
+    this.headSpot.intensity = 0
+    this.headL.intensity = 6
+    this.headR.intensity = 6
+    if (this.footMixer && this.footIdle && this.footMove) { this.footIdle.setEffectiveWeight(1); this.footMove.setEffectiveWeight(0) }
+    if (!this.footHinted) {
+      this.footHinted = true
+      this.hooks.onToast('On foot — WASD to walk, SHIFT to sprint. Walk up to any car and press F to take it', 'info')
+    }
+  }
+
+  /** Slide back behind the wheel. */
+  private enterOwnCar(): void {
+    this.onFoot = false
+    if (this.footMesh) this.footMesh.visible = false
+    // Full underglow + beams return with the driver (night theme mix value)
+    this.glowLight.intensity = 2.2
+    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.34
+    this.headSpot.intensity = 420
+    this.headL.intensity = 42
+    this.headR.intensity = 42
+    // The parked car never moved — put the drivable state back on it
+    this.pos.copy(this.car.position)
+    this.heading = this.car.rotation.y
+    this.footVel.set(0, 0, 0)
+    this.vel.set(0, 0, 0)
+  }
+
+  /** On-foot interaction: own car first, then any jackable traffic car. */
+  footInteract(): void {
+    if (!this.onFoot) return
+    const fp = this.footMesh?.position ?? this.pos
+    if (fp.distanceTo(this.pos) < 3.6) { this.enterOwnCar(); return }
+    const t = this.stealTarget()
+    if (t) {
+      // Same jack as the drive-by N, but from the pavement
+      this.scene.remove(t.mesh)
+      const idx = this.traffic.indexOf(t)
+      if (idx >= 0) this.traffic.splice(idx, 1)
+      const ridx = this.rushCars.indexOf(t)
+      if (ridx >= 0) this.rushCars.splice(ridx, 1)
+      this.stolen = { style: t.style, color: t.color }
+      this.damage = Math.min(this.damage * 0.35, 40)
+      this.enterOwnCar()
+      this.applyCarModel()
+      this.synth.horn()
+      this.shake = Math.min(this.shake + 0.2, 0.85)
+      this.hooks.onToast(`You jacked a ${t.style === 'sport' ? 'sports sedan' : t.style} — your own car stays where you left it`, 'info')
+      return
+    }
+    this.hooks.onToast('No car in reach — walk up to a door', 'info')
+  }
+
+  /** Walk the streets. Called from updateCar while onFoot. */
+  private updateOnFoot(dt: number): void {
+    const mesh = this.footMesh
+    if (!mesh) { this.onFoot = false; return }
+    // Input in camera space so "up" always walks away from the camera
+    const fwd = (this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0) - (this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0)
+    const str = (this.keys.has('d') || this.keys.has('arrowright') ? 1 : 0) - (this.keys.has('a') || this.keys.has('arrowleft') ? 1 : 0)
+    const sprint = this.keys.has('shift')
+    const cf = new THREE.Vector3()
+    this.camera.getWorldDirection(cf)
+    cf.y = 0
+    if (cf.lengthSq() < 0.001) cf.set(Math.sin(this.heading), 0, Math.cos(this.heading))
+    cf.normalize()
+    const yaw = Math.atan2(cf.x, cf.z)
+    const wish = new THREE.Vector3(
+      Math.sin(yaw) * fwd + Math.sin(yaw + Math.PI / 2) * str,
+      0,
+      Math.cos(yaw) * fwd + Math.cos(yaw + Math.PI / 2) * str,
+    )
+    const moving = wish.lengthSq() > 0.01
+    if (moving) wish.normalize()
+    const speed = sprint ? 6.9 : 4.3
+    this.footVel.lerp(wish.multiplyScalar(moving ? speed : 0), Math.min(dt * 8, 1))
+    mesh.position.addScaledVector(this.footVel, dt)
+    // Face the way we walk
+    const sp = this.footVel.length()
+    if (sp > 0.4) {
+      const targetYaw = Math.atan2(this.footVel.x, this.footVel.z)
+      let d = targetYaw - mesh.rotation.y
+      while (d > Math.PI) d -= Math.PI * 2
+      while (d < -Math.PI) d += Math.PI * 2
+      mesh.rotation.y += d * Math.min(dt * 10, 1)
+    }
+    // Buildings: same circle-vs-AABB push as the car, pedestrian radius
+    const R = 0.45
+    for (const b of this.buildings) {
+      const nx = Math.max(b.minX, Math.min(mesh.position.x, b.maxX))
+      const nz = Math.max(b.minZ, Math.min(mesh.position.z, b.maxZ))
+      const dx = mesh.position.x - nx
+      const dz = mesh.position.z - nz
+      const d2 = dx * dx + dz * dz
+      if (d2 < R * R) {
+        const d = Math.sqrt(d2) || 0.001
+        mesh.position.x += (dx / d) * (R - d)
+        mesh.position.z += (dz / d) * (R - d)
+      }
+    }
+    // City bounds (beach ring included, sea excluded)
+    const L = HALF + 36
+    mesh.position.x = Math.max(-L, Math.min(L, mesh.position.x))
+    mesh.position.z = Math.max(-L, Math.min(L, mesh.position.z))
+    // Animations: idle <-> walk (sprint timeScale)
+    if (this.footMixer) {
+      this.tickMixer(this.footMixer, mesh, mesh.position.x, mesh.position.z, dt)
+      const w = Math.min(sp / 4.3, 1)
+      this.footMove?.setEffectiveWeight(w)
+      this.footIdle?.setEffectiveWeight(1 - w)
+      if (this.footMove) this.footMove.timeScale = sprint ? 1.6 : 1.05
+    }
+    // Keep the world-facing state (minimap dot, GPS, traffic courtesy) on the walker
+    this.pos.set(mesh.position.x, 0, mesh.position.z)
+    this.heading = mesh.rotation.y
   }
 
   /** Police chopper spotlight: pins the car in a sweeping beam while a chase
@@ -8681,6 +8875,17 @@ export class GameEngine {
       this.camera.position.lerp(target, 1 - Math.exp(-dt * 2.4))
       this.camera.lookAt(this.pos.x, 1.1, this.pos.z)
       this.camera.fov += (44 - this.camera.fov) * Math.min(dt * 3, 1)
+      this.camera.updateProjectionMatrix()
+      return
+    }
+    // On foot: tight over-shoulder follow, GTA-style
+    if (this.onFoot) {
+      const fp = this.footMesh?.position ?? this.pos
+      const back = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
+      const target = fp.clone().addScaledVector(back, -5.2).add(new THREE.Vector3(0, 2.8, 0))
+      this.camera.position.lerp(target, 1 - Math.exp(-dt * 6))
+      this.camera.lookAt(fp.x, fp.y + 1.45, fp.z)
+      this.camera.fov += (60 - this.camera.fov) * Math.min(dt * 4, 1)
       this.camera.updateProjectionMatrix()
       return
     }
