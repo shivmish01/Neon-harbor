@@ -840,6 +840,31 @@ export default function App() {
     if (engineRef.current?.startCrewChallenge(id)) setOverlay(null)
   }
 
+  // ---- BayDay-style map navigation: tap the city map (or a POI chip) to set
+  // the pink route; tick state re-renders the CLEAR ROUTE chip. ----
+  const [, setMapDestTick] = useState(0)
+  const setDestFromMap = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const engine = engineRef.current
+    const canvas = tacMapRef.current
+    if (!engine || !canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const px = (e.clientX - rect.left) * (canvas.width / rect.width)
+    const py = (e.clientY - rect.top) * (canvas.height / rect.height)
+    engine.setDestinationAtMapPixel(px, py, canvas.width)
+    setMapDestTick((t) => t + 1)
+    pushToast(engine.getDestination() ? 'Route set — follow the pink line' : 'Route cleared', 'info')
+  }
+  const goPoi = (poi: { x: number; z: number; label: string }) => {
+    engineRef.current?.setDestination({ x: poi.x, z: poi.z })
+    setMapDestTick((t) => t + 1)
+    pushToast(`Route set — ${poi.label}`, 'info')
+  }
+  const clearDest = () => {
+    engineRef.current?.setDestination(null)
+    setMapDestTick((t) => t + 1)
+    pushToast('Route cleared', 'info')
+  }
+
   const buyItem = (id: string, price: number, premium: boolean, minLevel: number) => {
     const engine = engineRef.current
     const s = saveRef.current
@@ -1011,6 +1036,16 @@ export default function App() {
         }}
         className={`nh-minimap absolute z-20 rounded-lg border border-cyan-500/30 shadow-[0_0_20px_rgba(34,211,238,0.25)] cursor-pointer ${isTouch ? 'top-2 right-2 w-24 h-24 opacity-85' : 'top-4 right-4'} ${screen === 'game' && hud ? '' : 'hidden'}`}
       />
+
+      {/* BayDay-style route distance chip — sits just under the minimap and
+          tracks the live pink route (mission target or map-set destination). */}
+      {screen === 'game' && hud?.destDist != null && (
+        <div
+          className={`absolute z-20 pointer-events-none rounded-full bg-slate-950/85 border border-pink-400/60 text-pink-200 text-[11px] font-bold px-2 py-0.5 shadow-[0_0_14px_rgba(255,92,138,0.35)] tracking-wider ${isTouch ? 'top-[104px] right-2' : 'top-[196px] right-4'}`}
+        >
+          {hud.destDist >= 1000 ? `${(hud.destDist / 1000).toFixed(1)} km` : `${hud.destDist} m`}
+        </div>
+      )}
 
       {/* Harbor Rides dash GPS — small phone-style canvas the engine draws only
           in the in-car (cockpit) camera; hidden anywhere else. */}
@@ -2223,29 +2258,48 @@ export default function App() {
         isTouch ? (
           <div className="absolute inset-0 z-40 pointer-events-none">
             <div
-              className="absolute right-2 top-2 pointer-events-auto rounded-xl border border-slate-400/60 bg-white/90 shadow-[0_8px_40px_rgba(0,0,0,0.45)] overflow-hidden"
+              className="absolute right-2 top-2 pointer-events-auto rounded-xl border border-slate-500/70 bg-slate-950/92 shadow-[0_8px_40px_rgba(0,0,0,0.6)] overflow-hidden"
               style={{ width: 'min(56vw, 72vh)' }}
             >
-              <div className="flex items-center justify-between px-2 py-1 bg-slate-100/90 border-b border-slate-300">
-                <span className="text-[10px] tracking-[0.25em] text-slate-600 font-bold">CITY MAP</span>
+              <div className="flex items-center justify-between px-2 py-1 bg-slate-900/95 border-b border-slate-700">
+                <span className="text-[10px] tracking-[0.25em] text-slate-300 font-bold">CITY MAP</span>
                 <button
                   onClick={() => setOverlay(null)}
-                  className="text-slate-500 hover:text-slate-900 text-base leading-none px-1"
+                  className="text-slate-400 hover:text-white text-base leading-none px-1"
                   aria-label="Close map"
                 >
                   ✕
                 </button>
               </div>
-              <canvas ref={tacMapRef} className="block w-full" style={{ aspectRatio: '1 / 1' }} />
-              <div className="flex flex-wrap gap-1 p-1.5 bg-slate-100/95 border-t border-slate-300">
-                {DISTRICTS.map((d) => (
-                  <button key={d.id} onClick={() => goDistrict(d.id)} className="px-2 py-1 rounded-full bg-slate-800 text-white text-[10px] font-bold">
-                    {d.name}
+              <canvas
+                ref={tacMapRef}
+                className="block w-full cursor-crosshair"
+                style={{ aspectRatio: '1 / 1' }}
+                onPointerDown={setDestFromMap}
+              />
+              <div className="flex flex-wrap gap-1 p-1.5 bg-slate-900/95 border-t border-slate-700">
+                {engineRef.current?.getMapPois().map((poi) => (
+                  <button
+                    key={poi.id}
+                    onClick={() => goPoi(poi)}
+                    className={`px-2 py-1 rounded-full text-[10px] font-bold ${
+                      poi.kind === 'garage' ? 'bg-emerald-600/90 text-white'
+                      : poi.kind === 'job' ? 'bg-cyan-600/90 text-white'
+                      : poi.kind === 'crew' ? 'bg-amber-600/90 text-white'
+                      : 'bg-violet-700/90 text-white'
+                    }`}
+                  >
+                    {poi.label}
                   </button>
                 ))}
-                <button onClick={() => { setProgressTab('districts'); setOverlay('progress') }} className="px-2 py-1 rounded-full bg-amber-600 text-white text-[10px] font-bold">
+                <button onClick={() => { setProgressTab('districts'); setOverlay('progress') }} className="px-2 py-1 rounded-full bg-rose-700/90 text-white text-[10px] font-bold">
                   ⚔️ Crews {districtsOwned(save.crews)}/{CREWS.length}
                 </button>
+                {engineRef.current?.getDestination() && (
+                  <button onClick={clearDest} className="px-2 py-1 rounded-full bg-pink-600/90 text-white text-[10px] font-bold">
+                    ✕ CLEAR ROUTE
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2254,19 +2308,34 @@ export default function App() {
             <div className="relative flex items-center justify-center w-full h-full p-3 sm:p-6">
               <canvas
                 ref={tacMapRef}
-                className="rounded-xl border border-slate-600/80 shadow-[0_0_60px_rgba(34,211,238,0.15)]"
+                className="rounded-xl border border-slate-500/70 shadow-[0_0_60px_rgba(255,92,138,0.12)] cursor-crosshair"
                 style={{ width: 'min(94vw, 86vh)', height: 'min(94vw, 86vh)' }}
+                onPointerDown={setDestFromMap}
               />
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-600/80 max-w-[94vw]">
-                <span className="text-[10px] tracking-[0.25em] text-slate-400">DRIVE TO</span>
-                {DISTRICTS.map((d) => (
-                  <button key={d.id} onClick={() => goDistrict(d.id)} className="px-3 py-1.5 rounded-full border border-cyan-400/60 text-cyan-100 text-xs font-bold hover:bg-cyan-400/20">
-                    {districtOwned(save.crews, d.id) ? '👑 ' : ''}{d.name}
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-600/80 max-w-[94vw]">
+                <span className="text-[10px] tracking-[0.25em] text-slate-400">TAP MAP TO SET ROUTE</span>
+                {engineRef.current?.getMapPois().map((poi) => (
+                  <button
+                    key={poi.id}
+                    onClick={() => goPoi(poi)}
+                    className={`px-3 py-1.5 rounded-full border text-xs font-bold ${
+                      poi.kind === 'garage' ? 'border-emerald-400/70 text-emerald-200 hover:bg-emerald-400/20'
+                      : poi.kind === 'job' ? 'border-cyan-400/70 text-cyan-200 hover:bg-cyan-400/20'
+                      : poi.kind === 'crew' ? 'border-amber-400/70 text-amber-200 hover:bg-amber-400/20'
+                      : 'border-violet-400/70 text-violet-200 hover:bg-violet-400/20'
+                    }`}
+                  >
+                    {poi.label}
                   </button>
                 ))}
-                <button onClick={() => { setProgressTab('districts'); setOverlay('progress') }} className="px-3 py-1.5 rounded-full border border-amber-400/70 text-amber-200 text-xs font-bold hover:bg-amber-400/20">
+                <button onClick={() => { setProgressTab('districts'); setOverlay('progress') }} className="px-3 py-1.5 rounded-full border border-rose-400/70 text-rose-200 text-xs font-bold hover:bg-rose-400/20">
                   ⚔️ Crews {districtsOwned(save.crews)}/{CREWS.length}
                 </button>
+                {engineRef.current?.getDestination() && (
+                  <button onClick={clearDest} className="px-3 py-1.5 rounded-full border border-pink-400/70 text-pink-200 text-xs font-bold hover:bg-pink-400/20">
+                    ✕ CLEAR ROUTE
+                  </button>
+                )}
               </div>
               <button
                 onClick={() => setOverlay(null)}

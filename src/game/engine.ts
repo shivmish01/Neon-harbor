@@ -85,6 +85,8 @@ export interface HudState {
   worldKm: number
   /** broken part id (see BREAKDOWNS) — null when nothing is broken */
   breakdown: string | null
+  /** BayDay-style route distance in meters — null when no mission/destination is set */
+  destDist: number | null
 }
 
 export interface EngineHooks {
@@ -415,6 +417,8 @@ export class GameEngine {
   private traffic: TrafficCar[] = []
   private blinkMat = new THREE.MeshBasicMaterial({ color: 0xff2233 })
   private garagePos = new THREE.Vector3()
+  /** BayDay-style manual navigation target chosen on the city map (pink route). */
+  private destination: THREE.Vector3 | null = null
   private markerBeacon: THREE.Mesh
   /** Harbor Rides: pooled on-road route chevrons (flat additive arrows). */
   private chevrons: THREE.Mesh[] = []
@@ -9083,6 +9087,15 @@ export class GameEngine {
       }
     }
 
+    // Manual destination reached → clear it with a quiet confirmation toast
+    if (!this.attract && this.destination && !this.mission) {
+      const d = Math.hypot(this.destination.x - this.pos.x, this.destination.z - this.pos.z)
+      if (d < 12) {
+        this.destination = null
+        if (!this.uiTouch) this.hooks.onToast('Destination reached', 'good')
+      }
+    }
+
     this.hooks.onHud({
       speedKmh: Math.round(this.vel.length() * 3.6),
       cash: save.cash,
@@ -9148,6 +9161,9 @@ export class GameEngine {
       })(),
       worldKm: Math.round(this.worldKm * 10) / 10,
       breakdown: save.breakdown ?? null,
+      destDist: this.mission || this.destination
+        ? Math.round(Math.hypot((this.navTarget()?.x ?? this.pos.x) - this.pos.x, (this.navTarget()?.z ?? this.pos.z) - this.pos.z))
+        : null,
     })
   }
 
@@ -9158,45 +9174,46 @@ export class GameEngine {
     const W = c.width
     const scale = W / (SIZE + 16)
     const toPx = (v: number) => (v + HALF + 8) * scale
-    // Google Maps / AMap style: blue water, sandy beach ring, light city land,
-    // white roads with a subtle casing — bright and readable at a glance.
-    ctx.fillStyle = '#a8cbe4' // water
+    // BayDay / GTA-style night minimap: deep navy base, slate blocks, light
+    // road lines — bright roads on dark land, readable at a glance.
+    ctx.fillStyle = '#090f1a' // water
     ctx.fillRect(0, 0, W, W)
-    ctx.fillStyle = '#ecdfae' // sand ring around the whole map edge
+    ctx.fillStyle = '#18202f' // sand ring around the whole map edge
     ctx.fillRect(1, 1, W - 2, W - 2)
-    ctx.fillStyle = '#e8e6df' // city land
+    ctx.fillStyle = '#101a28' // city land
     ctx.fillRect(toPx(-HALF - 4), toPx(-HALF - 4), (SIZE + 8) * scale, (SIZE + 8) * scale)
-    ctx.fillStyle = '#dfdcd3' // city blocks, a shade darker so roads pop
+    ctx.fillStyle = '#1a2436' // city blocks, a shade lighter so roads pop
     for (let i = 0; i < N; i++) {
       for (let j = 0; j < N; j++) {
         ctx.fillRect(toPx(blockOrigin(i)), toPx(blockOrigin(j)), BLOCK * scale, BLOCK * scale)
       }
     }
-    // Roads: grey casing then a white strip, on both axes
+    // Roads: dark casing then a light strip, on both axes
     for (let k = 0; k <= N; k++) {
       const rc = toPx(-HALF + ROAD / 2 + k * CELL)
-      ctx.fillStyle = '#c9c6bd'
+      ctx.fillStyle = '#0a1220'
       ctx.fillRect(toPx(-HALF - 4), rc - ((ROAD + 2) / 2) * scale, (SIZE + 8) * scale, (ROAD + 2) * scale)
       ctx.fillRect(rc - ((ROAD + 2) / 2) * scale, toPx(-HALF - 4), (ROAD + 2) * scale, (SIZE + 8) * scale)
-      ctx.fillStyle = '#ffffff'
+      ctx.fillStyle = '#7e8ea6'
       ctx.fillRect(toPx(-HALF - 4), rc - (ROAD / 2) * scale, (SIZE + 8) * scale, ROAD * scale)
       ctx.fillRect(rc - (ROAD / 2) * scale, toPx(-HALF - 4), ROAD * scale, (SIZE + 8) * scale)
     }
   }
 
-  /** Current navigation objective: the live mission target, or the job garage
-      while free-roaming. Getaway missions intentionally have no fixed target. */
+  /** Current navigation objective: a live mission target first, then a manually
+      set map destination, then the job garage while free-roaming. Getaway
+      missions intentionally have no fixed target. */
   private navTarget(): THREE.Vector3 | null {
-    if (!this.mission) return this.garagePos
+    if (!this.mission) return this.destination ?? this.garagePos
     const m = this.mission
     if (m.kind === 'delivery' || m.kind === 'taxi') return m.stage === 'pickup' ? m.a : m.b
     if (m.kind === 'race') return m.cps[m.idx]
     return null
   }
 
-  /** Route color as an rgb triplet — Google-Maps blue for every destination. */
+  /** Route color as an rgb triplet — BayDay pink for every destination. */
   private navColor(): string {
-    return '26,115,232'
+    return '255,92,138'
   }
 
   private drawMinimap(): void {
@@ -9207,9 +9224,9 @@ export class GameEngine {
     const scale = W / (SIZE + 16)
     const toPx = (v: number) => (v + HALF + 8) * scale
 
-    // ---- route guidance (Google-Maps style): an L-shaped grid route from the
-    // car to the current objective, drawn under every marker. Cyan = garage,
-    // yellow = live mission target. ----
+    // ---- route guidance (BayDay style): an L-shaped grid route from the
+    // car to the current objective, drawn under every marker. Pink line for
+    // every destination — mission target, map-set destination, or garage. ----
     const rt = this.navTarget()
     if (rt) {
       const x0 = toPx(this.pos.x), z0 = toPx(this.pos.z)
@@ -9363,25 +9380,65 @@ export class GameEngine {
         ctx.stroke()
       }
     }
+    // Manual map destination (BayDay pink flag with a pulsing ring)
+    if (this.destination && !this.mission) {
+      const dx = toPx(this.destination.x)
+      const dz = toPx(this.destination.z)
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 4)
+      ctx.strokeStyle = `rgba(255,92,138,${0.35 + pulse * 0.4})`
+      ctx.lineWidth = 1.4
+      ctx.beginPath()
+      ctx.arc(dx, dz, 5 + pulse * 2.5, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.fillStyle = '#ff5c8a'
+      ctx.strokeStyle = '#0b0f16'
+      ctx.lineWidth = 1.4
+      ctx.beginPath()
+      ctx.moveTo(dx, dz - 5)
+      ctx.lineTo(dx + 4, dz)
+      ctx.lineTo(dx, dz + 5)
+      ctx.lineTo(dx - 4, dz)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+    }
     ctx.save()
     ctx.translate(toPx(this.pos.x), toPx(this.pos.z))
     ctx.rotate(Math.atan2(Math.sin(this.heading), Math.cos(this.heading)))
-    // translucent heading cone, Google-Maps style
-    ctx.fillStyle = 'rgba(26,115,232,0.28)'
+    // soft white heading cone, GTA-style
+    ctx.fillStyle = 'rgba(255,255,255,0.10)'
     ctx.beginPath()
     ctx.moveTo(0, 0)
     ctx.arc(0, 0, 15, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55)
     ctx.closePath()
     ctx.fill()
-    ctx.restore()
-    // blue dot with a white ring
-    ctx.fillStyle = '#1a73e8'
+    // GTA-style white player arrow: dark casing, then a white core
     ctx.beginPath()
-    ctx.arc(toPx(this.pos.x), toPx(this.pos.z), 4.6, 0, Math.PI * 2)
+    ctx.moveTo(0, -6.8)
+    ctx.lineTo(4.8, 5.2)
+    ctx.lineTo(0, 2.6)
+    ctx.lineTo(-4.8, 5.2)
+    ctx.closePath()
+    ctx.fillStyle = '#0b0f16'
     ctx.fill()
-    ctx.strokeStyle = '#ffffff'
-    ctx.lineWidth = 2
+    ctx.strokeStyle = '#0b0f16'
+    ctx.lineWidth = 2.4
     ctx.stroke()
+    ctx.scale(0.72, 0.72)
+    ctx.fillStyle = '#ffffff'
+    ctx.fill()
+    ctx.restore()
+    // north letter, BayDay compass style
+    ctx.font = `bold ${Math.max(W * 0.078, 10)}px system-ui, sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.strokeStyle = 'rgba(9,15,26,0.9)'
+    ctx.lineWidth = 3
+    ctx.strokeText('N', W / 2, W * 0.065)
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'
+    ctx.fillText('N', W / 2, W * 0.065)
+    ctx.textAlign = 'start'
+    ctx.textBaseline = 'alphabetic'
     this.drawGps()
   }
 
@@ -9443,9 +9500,10 @@ export class GameEngine {
     }
   }
 
-  /** AMap / Google-Maps style big map (opened by tapping the minimap). Bright
-      and readable: blue water, sand ring, white roads, yellow avenues, named
-      districts — redrawn live while open so it doubles as a navigation HUD. */
+  /** BayDay / GTA-style big map (opened by tapping the minimap). Night palette:
+      deep navy terrain, slate blocks, light road lines, pink route, named
+      districts — redrawn live while open so it doubles as a navigation HUD.
+      Tap anywhere to SET DESTINATION; a pink flag + route appear on both maps. */
   drawTacMap(canvas: HTMLCanvasElement): void {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
@@ -9456,38 +9514,38 @@ export class GameEngine {
     const save = this.hooks.getSave()
     const fs = (r: number) => `${Math.max(S * r, 9)}px system-ui, sans-serif`
 
-    // ---- terrain: ocean, full sand ring, city land (AMap palette) ----
-    ctx.fillStyle = '#a8cbe4' // water
+    // ---- terrain: ocean, full sand ring, city land (night palette) ----
+    ctx.fillStyle = '#090f1a' // water
     ctx.fillRect(0, 0, S, S)
-    ctx.fillStyle = '#ecdfae' // beach sand ring on every side
+    ctx.fillStyle = '#18202f' // beach sand ring on every side
     ctx.fillRect(toPx(-HALF - 46), toPx(-HALF - 46), (2 * (HALF + 46)) * scale, (2 * (HALF + 46)) * scale)
-    ctx.fillStyle = '#e8e6df' // city land
+    ctx.fillStyle = '#101a28' // city land
     ctx.fillRect(toPx(-HALF - ROAD), toPx(-HALF - ROAD), (SIZE + ROAD * 2) * scale, (SIZE + ROAD * 2) * scale)
 
-    // ---- roads: grey casing, then white fill (AMap look) ----
+    // ---- roads: dark casing, then a light fill (BayDay night look) ----
     const rc = (k: number) => -HALF + k * CELL + ROAD / 2 // road centerline
     ctx.lineCap = 'butt'
     for (let k = 0; k <= N; k++) {
       const p = toPx(rc(k))
-      ctx.strokeStyle = '#c9c6bd'
+      ctx.strokeStyle = '#0a1220'
       ctx.lineWidth = (ROAD + 2) * scale
       ctx.beginPath(); ctx.moveTo(p, toPx(-HALF)); ctx.lineTo(p, toPx(HALF)); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(toPx(-HALF), p); ctx.lineTo(toPx(HALF), p); ctx.stroke()
-      ctx.strokeStyle = '#ffffff'
+      ctx.strokeStyle = '#7e8ea6'
       ctx.lineWidth = ROAD * scale
       ctx.beginPath(); ctx.moveTo(p, toPx(-HALF)); ctx.lineTo(p, toPx(HALF)); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(toPx(-HALF), p); ctx.lineTo(toPx(HALF), p); ctx.stroke()
     }
-    // the two central avenues — AMap arterial yellow
+    // the two central avenues — warm arterial amber
     for (const c of [rc(4), rc(5)]) {
       const p = toPx(c)
-      ctx.strokeStyle = '#eec04a'
+      ctx.strokeStyle = '#e8b93c'
       ctx.lineWidth = ROAD * scale * 0.62
       ctx.beginPath(); ctx.moveTo(p, toPx(-HALF)); ctx.lineTo(p, toPx(HALF)); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(toPx(-HALF), p); ctx.lineTo(toPx(HALF), p); ctx.stroke()
     }
     // south bridge stub across the sand toward the lighthouse
-    ctx.strokeStyle = '#ffffff'
+    ctx.strokeStyle = '#7e8ea6'
     ctx.lineWidth = 16 * scale
     ctx.beginPath(); ctx.moveTo(toPx(0), toPx(HALF)); ctx.lineTo(toPx(0), toPx(HALF + 46)); ctx.stroke()
 
@@ -9497,18 +9555,18 @@ export class GameEngine {
     for (let i = 0; i < N; i++) {
       for (let j = 0; j < N; j++) {
         // skip the cells roads already painted: blocks sit between roads
-        ctx.fillStyle = i === GARAGE_I && j === GARAGE_J ? '#d4e6d7' : '#dfdcd3'
+        ctx.fillStyle = i === GARAGE_I && j === GARAGE_J ? '#1d3328' : '#1a2436'
         ctx.fillRect(toPx(blockOrigin(i)), toPx(blockOrigin(j)), BLOCK * scale, BLOCK * scale)
       }
       const c = toPx(blockOrigin(i) + BLOCK / 2)
-      ctx.fillStyle = '#a9aeab'
+      ctx.fillStyle = '#5b6b82'
       ctx.font = fs(0.02)
       ctx.fillText(String.fromCharCode(65 + i), c, S * 0.018)
       ctx.fillText(String(i + 1), S * 0.018, c)
     }
 
-    // ---- districts: soft tints with dark AMap-style labels + level locks ----
-    const TINTS = ['rgba(34,211,238,0.10)', 'rgba(167,139,250,0.10)', 'rgba(74,222,128,0.10)', 'rgba(251,191,36,0.12)', 'rgba(244,114,182,0.10)']
+    // ---- districts: soft tints with light night labels + level locks ----
+    const TINTS = ['rgba(34,211,238,0.14)', 'rgba(167,139,250,0.14)', 'rgba(74,222,128,0.14)', 'rgba(251,191,36,0.16)', 'rgba(244,114,182,0.14)']
     DISTRICTS.forEach((d, idx) => {
       const locked = save.level < d.minLevel
       const crew = crewFor(d.id)
@@ -9517,16 +9575,16 @@ export class GameEngine {
       const w = (d.maxX - d.minX) * scale, h = (d.maxZ - d.minZ) * scale
       // Taken districts glow in the player's underglow colour
       const mine = `#${getSkin(save.skin).glow.toString(16).padStart(6, '0')}`
-      ctx.fillStyle = owned ? mine : locked ? 'rgba(255,51,85,0.08)' : TINTS[idx % TINTS.length]
+      ctx.fillStyle = owned ? mine : locked ? 'rgba(255,51,85,0.12)' : TINTS[idx % TINTS.length]
       ctx.globalAlpha = owned ? 0.22 : 1
       ctx.fillRect(x, y, w, h)
       ctx.globalAlpha = 1
-      ctx.strokeStyle = owned ? mine : crew ? crew.color : locked ? 'rgba(220,60,90,0.5)' : 'rgba(100,116,139,0.35)'
+      ctx.strokeStyle = owned ? mine : crew ? crew.color : locked ? 'rgba(255,80,110,0.6)' : 'rgba(148,163,184,0.4)'
       ctx.lineWidth = Math.max(S * (owned ? 0.004 : crew ? 0.0025 : 0.0012), 1)
       ctx.setLineDash([S * 0.012, S * 0.008])
       ctx.strokeRect(x, y, w, h)
       ctx.setLineDash([])
-      // white pill behind the name so it reads over any terrain, AMap-style
+      // dark pill behind the name so it reads over any terrain, night style
       const label = locked
         ? `\u{1F512} ${d.name.toUpperCase()} \u00b7 LVL ${d.minLevel}`
         : owned
@@ -9536,14 +9594,40 @@ export class GameEngine {
             : d.name.toUpperCase()
       ctx.font = `bold ${Math.max(S * 0.02, 9)}px system-ui, sans-serif`
       const tw = ctx.measureText(label).width
-      ctx.fillStyle = 'rgba(255,255,255,0.85)'
+      ctx.fillStyle = 'rgba(9,15,26,0.85)'
       const pw = tw + S * 0.016, ph = S * 0.028
       ctx.beginPath()
       ctx.roundRect(x + w / 2 - pw / 2, y + h / 2 - ph / 2, pw, ph, ph / 2)
       ctx.fill()
-      ctx.fillStyle = locked ? '#c23152' : '#40506b'
+      ctx.fillStyle = locked ? '#ff8fa5' : '#dfe7f3'
       ctx.fillText(label, x + w / 2, y + h / 2 + S * 0.001)
     })
+
+    // ---- manual destination flag (BayDay pink) + pulsing ring ----
+    if (this.destination) {
+      const dx = toPx(this.destination.x)
+      const dz = toPx(this.destination.z)
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 4)
+      ctx.strokeStyle = `rgba(255,92,138,${0.3 + pulse * 0.4})`
+      ctx.lineWidth = Math.max(S * 0.002, 1.2)
+      ctx.beginPath()
+      ctx.arc(dx, dz, S * 0.018 + pulse * S * 0.006, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.fillStyle = '#ff5c8a'
+      ctx.strokeStyle = '#0b0f16'
+      ctx.lineWidth = Math.max(S * 0.0018, 1)
+      ctx.beginPath()
+      ctx.moveTo(dx, dz - S * 0.011)
+      ctx.lineTo(dx + S * 0.009, dz)
+      ctx.lineTo(dx, dz + S * 0.011)
+      ctx.lineTo(dx - S * 0.009, dz)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.font = `bold ${Math.max(S * 0.015, 8)}px system-ui, sans-serif`
+      ctx.fillStyle = '#ff9ab8'
+      ctx.fillText('DESTINATION', dx, dz + S * 0.026)
+    }
 
     // ---- navigation route (Google-Maps blue): bold glow underlay + solid
     // line, with a distance pill at the destination. ----
@@ -9589,7 +9673,7 @@ export class GameEngine {
     ctx.lineWidth = Math.max(S * 0.0015, 1)
     ctx.strokeRect(gx - S * 0.008, gz - S * 0.008, S * 0.016, S * 0.016)
     ctx.font = `bold ${Math.max(S * 0.017, 9)}px system-ui, sans-serif`
-    ctx.fillStyle = '#2b7a43'
+    ctx.fillStyle = '#5be07f'
     ctx.fillText('JOBS', gx, gz - S * 0.02)
     // mission target — Maps red pin
     if (this.mission) {
@@ -9604,7 +9688,7 @@ export class GameEngine {
         ctx.beginPath()
         ctx.arc(toPx(t.x), toPx(t.z), S * 0.011, 0, Math.PI * 2)
         ctx.stroke()
-        ctx.fillStyle = '#b3321f'
+        ctx.fillStyle = '#ff8a7a'
         ctx.font = `bold ${Math.max(S * 0.017, 9)}px system-ui, sans-serif`
         ctx.fillText(m.name.toUpperCase(), toPx(t.x), toPx(t.z) - S * 0.026)
       }
@@ -9644,40 +9728,101 @@ export class GameEngine {
       }
     }
 
-    // ---- player: Google-style heading cone + blue dot (map: x right, z down) ----
+    // ---- player: soft white cone + GTA-style white arrow (map: x right, z down) ----
     const px = toPx(this.pos.x), pz = toPx(this.pos.z)
     const hd = Math.atan2(Math.sin(this.heading), Math.cos(this.heading))
     const face = Math.atan2(Math.cos(hd), Math.sin(hd)) // polar angle of the facing vector on canvas
-    ctx.fillStyle = 'rgba(26,115,232,0.25)'
+    ctx.fillStyle = 'rgba(255,255,255,0.10)'
     ctx.beginPath()
     ctx.moveTo(px, pz)
     ctx.arc(px, pz, S * 0.09, face - 0.5, face + 0.5)
     ctx.closePath()
     ctx.fill()
-    ctx.fillStyle = '#1a73e8'
+    ctx.save()
+    ctx.translate(px, pz)
+    ctx.rotate(Math.atan2(Math.sin(this.heading), Math.cos(this.heading)))
+    const aw = Math.max(S * 0.014, 5)
     ctx.beginPath()
-    ctx.arc(px, pz, S * 0.009, 0, Math.PI * 2)
+    ctx.moveTo(0, -aw * 1.4)
+    ctx.lineTo(aw, aw * 1.05)
+    ctx.lineTo(0, aw * 0.5)
+    ctx.lineTo(-aw, aw * 1.05)
+    ctx.closePath()
+    ctx.fillStyle = '#0b0f16'
     ctx.fill()
-    ctx.strokeStyle = '#ffffff'
-    ctx.lineWidth = Math.max(S * 0.0025, 1.5)
+    ctx.strokeStyle = '#0b0f16'
+    ctx.lineWidth = Math.max(S * 0.005, 2)
     ctx.stroke()
+    ctx.scale(0.72, 0.72)
+    ctx.fillStyle = '#ffffff'
+    ctx.fill()
+    ctx.restore()
 
     // ---- frame, compass, legend ----
-    ctx.strokeStyle = 'rgba(71,85,105,0.5)'
+    ctx.strokeStyle = 'rgba(126,142,166,0.45)'
     ctx.lineWidth = Math.max(S * 0.002, 1.5)
     ctx.strokeRect(S * 0.035, S * 0.035, S * 0.93, S * 0.93)
-    ctx.fillStyle = '#40506b'
+    ctx.fillStyle = '#dfe7f3'
     ctx.font = `bold ${Math.max(S * 0.026, 11)}px system-ui, sans-serif`
     ctx.textAlign = 'left'
     ctx.fillText('\u2191 N', S * 0.045, S * 0.062)
     ctx.textAlign = 'center'
     ctx.fillText('NEON HARBOR \u2014 CITY MAP', S / 2, S * 0.965)
     ctx.font = fs(0.018)
-    ctx.fillStyle = '#6b7a95'
+    ctx.fillStyle = '#7c8aa0'
     ctx.fillText('YOU \u25cf   JOBS \u25a0   MISSION \u25cf   SHARDS \u00b7   CRATES \u00b7   LANDMARKS \u25c6   PATROL \u25cf', S / 2, S * 0.985)
   }
 
   // =============== PUBLIC CONTROLS ===============
+
+  // ---- BayDay-style navigation: map-set destination + POI catalogue ----
+
+  /** Set (or clear, with null) the manual navigation destination. */
+  setDestination(v: { x: number; z: number } | null): void {
+    this.destination = v ? new THREE.Vector3(v.x, 0, v.z) : null
+  }
+
+  getDestination(): { x: number; z: number } | null {
+    return this.destination ? { x: this.destination.x, z: this.destination.z } : null
+  }
+
+  /** Convert a pixel on the city-map canvas into world coords and set the
+      destination there. Tapping outside the city clears the route. */
+  setDestinationAtMapPixel(px: number, py: number, canvasPx: number): void {
+    const EXT = 258
+    const scale = canvasPx / (EXT * 2)
+    const wx = px / scale - EXT
+    const wz = py / scale - EXT
+    const LIM = HALF + 40
+    this.destination = Math.abs(wx) > LIM || Math.abs(wz) > LIM ? null : new THREE.Vector3(wx, 0, wz)
+  }
+
+  /** Points of interest for the city-map list panel: garage, live job beacons,
+      unbeaten crew HQs and landmarks — each clickable to set a route. */
+  getMapPois(): { id: string; label: string; kind: 'garage' | 'job' | 'crew' | 'landmark'; x: number; z: number }[] {
+    const save = this.hooks.getSave()
+    const out: { id: string; label: string; kind: 'garage' | 'job' | 'crew' | 'landmark'; x: number; z: number }[] = [
+      { id: 'garage', label: 'JOBS \u00b7 GARAGE', kind: 'garage', x: this.garagePos.x, z: this.garagePos.z },
+    ]
+    for (const mk of this.contractMarkers) {
+      if (this.mission) break
+      const jobLabel =
+        mk.kind === 'delivery' ? 'COURIER JOB' :
+        mk.kind === 'taxi' ? 'TAXI FARE' :
+        mk.kind === 'race' ? 'STREET RACE' : 'GETAWAY JOB'
+      out.push({ id: `job-${mk.id}`, label: jobLabel, kind: 'job', x: mk.pos.x, z: mk.pos.z })
+    }
+    for (const b of this.crewBeacons) {
+      const crew = crewFor(b.district)
+      if (!crew || districtOwned(save.crews, b.district)) continue
+      out.push({ id: `crew-${b.district}`, label: `\u2694\uFE0F ${crew.name}`, kind: 'crew', x: b.group.position.x, z: b.group.position.z })
+    }
+    for (const lm of this.landmarks) {
+      out.push({ id: `lm-${lm.name}`, label: lm.found ? `\u2713 ${lm.name}` : lm.name, kind: 'landmark', x: lm.pos.x, z: lm.pos.z })
+    }
+    return out
+  }
+
   setPaused(p: boolean): void {
     this.paused = p
     if (p) this.keys.clear()
