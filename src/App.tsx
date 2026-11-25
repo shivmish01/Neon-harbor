@@ -1041,16 +1041,6 @@ export default function App() {
         className={`nh-minimap absolute z-20 rounded-lg border border-cyan-500/30 shadow-[0_0_20px_rgba(34,211,238,0.25)] cursor-pointer ${isTouch ? 'top-2 right-2 w-24 h-24 opacity-85' : 'top-4 right-4'} ${screen === 'game' && hud ? '' : 'hidden'}`}
       />
 
-      {/* BayDay-style route distance chip — sits just under the minimap and
-          tracks the live pink route (mission target or map-set destination). */}
-      {screen === 'game' && hud?.destDist != null && (
-        <div
-          className={`absolute z-20 pointer-events-none rounded-full bg-slate-950/85 border border-pink-400/60 text-pink-200 text-[11px] font-bold px-2 py-0.5 shadow-[0_0_14px_rgba(255,92,138,0.35)] tracking-wider ${isTouch ? 'top-[104px] right-2' : 'top-[196px] right-4'}`}
-        >
-          {hud.destDist >= 1000 ? `${(hud.destDist / 1000).toFixed(1)} km` : `${hud.destDist} m`}
-        </div>
-      )}
-
       {/* Harbor Rides dash GPS — small phone-style canvas the engine draws only
           in the in-car (cockpit) camera; hidden anywhere else. */}
       <canvas
@@ -1353,6 +1343,13 @@ export default function App() {
               mission tracker, the FIRST NIGHT guide, mission-complete and toasts
               all stack here at the edge — nothing ever floats in front of the car. */}
           <div className={`absolute z-20 flex flex-col items-end gap-2 ${isTouch ? `nc-col${save.controls === 'buttons' ? ' nc-pads' : ''}` : 'top-[196px] right-4'}`}>
+            {/* BayDay route distance — tracks the live pink route (mission
+                target or map-set destination); first item under the minimap. */}
+            {hud.destDist != null && (
+              <div className="hud-panel pointer-events-none rounded-full border-pink-400/60 text-pink-200 text-[11px] font-bold px-2.5 py-1 shadow-[0_0_14px_rgba(255,92,138,0.35)] tracking-wider">
+                {hud.destDist >= 1000 ? `${(hud.destDist / 1000).toFixed(1)} km` : `${hud.destDist} m`}
+              </div>
+            )}
             {/* Harbor Rides route pill — destination + live tip for point-to-point fares */}
             {(hud.mission?.kind === 'delivery' || hud.mission?.kind === 'taxi') && (
               <div className="nc-route hud-panel px-2.5 py-1 pointer-events-none border-cyan-400/40">
