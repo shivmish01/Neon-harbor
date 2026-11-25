@@ -7330,10 +7330,14 @@ export class GameEngine {
   footInteract(): void {
     if (!this.onFoot) return
     const fp = this.footMesh?.position ?? this.pos
-    if (fp.distanceTo(this.pos) < 3.6) { this.enterOwnCar(); return }
+    // Own car: distance to the PARKED car, not to this.pos — on foot this.pos
+    // IS the walker (synced every frame), so the old check always matched and
+    // jacking from the pavement was impossible.
+    if (this.car.position.distanceTo(fp) < 3.6) { this.enterOwnCar(); return }
     const t = this.stealTarget()
     if (t) {
-      // Same jack as the drive-by N, but from the pavement
+      // Same jack as the drive-by N, but from the pavement — you take the
+      // jacked ride where it stands
       this.scene.remove(t.mesh)
       const idx = this.traffic.indexOf(t)
       if (idx >= 0) this.traffic.splice(idx, 1)
@@ -7341,11 +7345,13 @@ export class GameEngine {
       if (ridx >= 0) this.rushCars.splice(ridx, 1)
       this.stolen = { style: t.style, color: t.color }
       this.damage = Math.min(this.damage * 0.35, 40)
+      this.car.position.set(t.mesh.position.x, 0, t.mesh.position.z)
+      this.car.rotation.y = t.mesh.rotation.y
       this.enterOwnCar()
       this.applyCarModel()
       this.synth.horn()
       this.shake = Math.min(this.shake + 0.2, 0.85)
-      this.hooks.onToast(`You jacked a ${t.style === 'sport' ? 'sports sedan' : t.style} — your own car stays where you left it`, 'info')
+      this.hooks.onToast(`You jacked a ${t.style === 'sport' ? 'sports sedan' : t.style} — your own car is back at the garage`, 'info')
       return
     }
     this.hooks.onToast('No car in reach — walk up to a door', 'info')
