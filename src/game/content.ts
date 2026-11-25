@@ -306,12 +306,13 @@ export const THEMES: Theme[] = [
   {
     id: 'midnight', name: 'Midnight Rain', desc: 'The classic. Neon reflections, warm rain.',
     price: 0, premium: false,
-    // Vibrant Night City pass (QA brief 2026-10-12): asphalt lifted from
-    // near-black to readable charcoal #20242D, sky to deep navy #080F20 —
-    // night stays moody but roads, markings and props no longer crush to black.
-    sky: 0x080f20, fog: 0x101a30, fogDensity: 0.006,
-    ambient: 0x41527a, ambientIntensity: 1.85, moon: 0x9cc0ff, moonIntensity: 1.35,
-    ground: 0x20242d, water: 0x0d2c40, rain: true,
+    // Vibrant Night City pass (QA brief 2026-10-12) + BayDay-parity lift
+    // (2026-11-25): asphalt lifted from near-black to readable charcoal, sky to
+    // navy — and after his "everything is so dark" check, a second decisive lift:
+    // lighter sky/fog, ambient 2.3, moon 1.7 so unlit streets read at a glance.
+    sky: 0x101c38, fog: 0x1a2a48, fogDensity: 0.0055,
+    ambient: 0x51648f, ambientIntensity: 2.3, moon: 0x9cc0ff, moonIntensity: 1.7,
+    ground: 0x2c3340, water: 0x0d2c40, rain: true,
   },
   {
     id: 'day', name: 'Harbor Day', desc: 'Bright sun, blue water, the port wide awake.',
@@ -331,14 +332,14 @@ export const THEMES: Theme[] = [
     id: 'acid', name: 'Acid Rain', desc: 'Something leaked in Sector 7. Green haze, toxic rain.',
     price: 0, premium: true, vcId: 'theme.acid',
     sky: 0x03130a, fog: 0x062b16, fogDensity: 0.007,
-    ambient: 0x3a9160, ambientIntensity: 1.75, moon: 0x7dffa8, moonIntensity: 1.1,
+    ambient: 0x3a9160, ambientIntensity: 2.05, moon: 0x7dffa8, moonIntensity: 1.3,
     ground: 0x06120b, water: 0x0a3320, rain: true,
   },
   {
     id: 'sakura', name: 'Sakura Dusk', desc: 'Pink neon festival night under the blossom towers.',
     price: 0, premium: true, vcId: 'theme.sakura',
     sky: 0x170a1c, fog: 0x2b0f33, fogDensity: 0.0056,
-    ambient: 0xa06cc0, ambientIntensity: 1.8, moon: 0xffc2e0, moonIntensity: 1.2,
+    ambient: 0xa06cc0, ambientIntensity: 2.1, moon: 0xffc2e0, moonIntensity: 1.45,
     ground: 0x120a16, water: 0x2a1030, rain: false,
   },
 ]

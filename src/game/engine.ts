@@ -605,7 +605,7 @@ export class GameEngine {
     this.renderer = renderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.25 : 1.5))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.15
+    this.renderer.toneMappingExposure = 1.32
     // Real-time shadows — the single biggest realism lift in the whole render
     this.renderer.shadowMap.enabled = true
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1600)
@@ -644,7 +644,7 @@ export class GameEngine {
     // Kept well off black so night sidewalks read like BayDay's lit streets —
     // applyMix only ever retunes the sky color/intensity, so this value is the
     // global readability floor for ALL themes.
-    this.ambient = new THREE.HemisphereLight(0x33415e, 0x1e2637, 0.85)
+    this.ambient = new THREE.HemisphereLight(0x46608c, 0x2c3654, 0.85)
     this.scene.add(this.ambient)
     this.moon = new THREE.DirectionalLight(0x8fb4ff, 0.55)
     this.moon.position.set(-120, 180, 60)
