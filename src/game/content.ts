@@ -310,7 +310,7 @@ export const THEMES: Theme[] = [
     // near-black to readable charcoal #20242D, sky to deep navy #080F20 —
     // night stays moody but roads, markings and props no longer crush to black.
     sky: 0x080f20, fog: 0x101a30, fogDensity: 0.006,
-    ambient: 0x41527a, ambientIntensity: 1.55, moon: 0x9cc0ff, moonIntensity: 1.1,
+    ambient: 0x41527a, ambientIntensity: 1.85, moon: 0x9cc0ff, moonIntensity: 1.35,
     ground: 0x20242d, water: 0x0d2c40, rain: true,
   },
   {
@@ -331,14 +331,14 @@ export const THEMES: Theme[] = [
     id: 'acid', name: 'Acid Rain', desc: 'Something leaked in Sector 7. Green haze, toxic rain.',
     price: 0, premium: true, vcId: 'theme.acid',
     sky: 0x03130a, fog: 0x062b16, fogDensity: 0.007,
-    ambient: 0x3a9160, ambientIntensity: 1.5, moon: 0x7dffa8, moonIntensity: 0.95,
+    ambient: 0x3a9160, ambientIntensity: 1.75, moon: 0x7dffa8, moonIntensity: 1.1,
     ground: 0x06120b, water: 0x0a3320, rain: true,
   },
   {
     id: 'sakura', name: 'Sakura Dusk', desc: 'Pink neon festival night under the blossom towers.',
     price: 0, premium: true, vcId: 'theme.sakura',
     sky: 0x170a1c, fog: 0x2b0f33, fogDensity: 0.0056,
-    ambient: 0xa06cc0, ambientIntensity: 1.55, moon: 0xffc2e0, moonIntensity: 1.0,
+    ambient: 0xa06cc0, ambientIntensity: 1.8, moon: 0xffc2e0, moonIntensity: 1.2,
     ground: 0x120a16, water: 0x2a1030, rain: false,
   },
 ]

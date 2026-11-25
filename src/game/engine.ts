@@ -32,6 +32,8 @@ export interface HudMission {
 
 export interface HudState {
   speedKmh: number
+  /** Walking the streets (F bailed out) — touch HUD shows the F button. */
+  onFoot: boolean
   cash: number
   xp: number
   level: number
@@ -293,6 +295,9 @@ export class GameEngine {
     (window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window)
   private fpsThreshold = 42
   private qualityLevel = 0
+  /** Set when the lowest tier trimmed bloom/MSAA/shadows — applyQuality uses it
+      to restore them on a manual preset step back up. */
+  private effectsTrimmed = false
   private fpsAccum = 0
   private fpsFrames = 0
   private fpsWindow = 0
@@ -634,7 +639,11 @@ export class GameEngine {
     this.mmBase.height = minimap.height
 
     // Lighting rig (theme-driven)
-    this.ambient = new THREE.HemisphereLight(0x33415e, 0x0c0f1a, 0.85)
+    // Hemisphere ground = the bounce-light floor for every shadowed surface.
+    // Kept well off black so night sidewalks read like BayDay's lit streets —
+    // applyMix only ever retunes the sky color/intensity, so this value is the
+    // global readability floor for ALL themes.
+    this.ambient = new THREE.HemisphereLight(0x33415e, 0x1e2637, 0.85)
     this.scene.add(this.ambient)
     this.moon = new THREE.DirectionalLight(0x8fb4ff, 0.55)
     this.moon.position.set(-120, 180, 60)
@@ -6226,6 +6235,36 @@ export class GameEngine {
     this.fpsThreshold = fpsThreshold
   }
 
+  // ---------------- Settings screen (BayDay parity) ----------------
+  /** Graphics preset. 'auto' = the thermal watchdog picks (default). Fixed
+      presets pin qualityLevel and stop the watchdog stepping on the player's
+      choice — Low/Medium/High map onto the same three internal tiers. */
+  setQualityPreset(p: 'auto' | 'low' | 'medium' | 'high'): void {
+    if (p === 'auto') {
+      this.autoQuality = true
+      return
+    }
+    const target = p === 'high' ? 0 : p === 'medium' ? 1 : 2
+    this.autoQuality = false
+    if (target !== this.qualityLevel) {
+      this.qualityLevel = target
+      this.applyQuality()
+    }
+  }
+
+  /** Post-grade brightness, 0.6–1.4 (1 = default look). Live-applied. */
+  setBrightness(v: number): void {
+    this.gradePass.uniforms.uBrightness.value = Math.max(0.6, Math.min(1.4, v))
+  }
+
+  /** Camera shake on impacts/chases (settings toggle). */
+  camShakeEnabled = true
+
+  /** Audio volumes — forwarded to the synth (live-applied). */
+  setVolumes(v: { master?: number; music?: number; sfx?: number }): void {
+    this.synth.setVolumes(v)
+  }
+
   /** True when WebGL runs on a CPU rasterizer (SwiftShader/llvmpipe) — e.g.
       headless test rigs and locked-down VMs. Those environments can't hold
       full quality, so the caller enables the quality watchdog for them too. */
@@ -6248,6 +6287,7 @@ export class GameEngine {
     this.composer.setPixelRatio(pr)
     this.resize()
     if (this.qualityLevel >= 2) {
+      this.effectsTrimmed = true
       for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
         if (rt.samples !== 0) { rt.samples = 0; rt.dispose() }
       }
@@ -6261,6 +6301,23 @@ export class GameEngine {
       }
       this.hooks.onToast('Performance mode: effects reduced to keep the game smooth', 'info')
     } else {
+      // Stepping back up (manual preset change): restore what the low tier cut.
+      if (this.effectsTrimmed) {
+        this.effectsTrimmed = false
+        const samples = this.lowPower ? 2 : 4
+        for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+          if (rt.samples !== samples) { rt.samples = samples; rt.dispose() }
+        }
+        this.bloomPass.enabled = true
+        const shadowSize = this.lowPower ? 1024 : 2048
+        if (this.moon.shadow.mapSize.x !== shadowSize) {
+          this.moon.shadow.mapSize.set(shadowSize, shadowSize)
+          if (this.moon.shadow.map) {
+            this.moon.shadow.map.dispose()
+            this.moon.shadow.map = null
+          }
+        }
+      }
       this.hooks.onToast('Performance mode: display scaled down for smoother play', 'info')
     }
   }
@@ -7361,10 +7418,19 @@ export class GameEngine {
   private updateOnFoot(dt: number): void {
     const mesh = this.footMesh
     if (!mesh) { this.onFoot = false; return }
-    // Input in camera space so "up" always walks away from the camera
-    const fwd = (this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0) - (this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0)
-    const str = (this.keys.has('d') || this.keys.has('arrowright') ? 1 : 0) - (this.keys.has('a') || this.keys.has('arrowleft') ? 1 : 0)
-    const sprint = this.keys.has('shift')
+    // Input in camera space so "up" always walks away from the camera.
+    // Touch joystick feeds the analog channels (digital keys do nothing on a
+    // phone) — full tilt sprints, matching BayDay's stick-to-run feel.
+    const analog = this.analogThrottle !== null || this.analogSteer !== null
+    const fwd = analog
+      ? (this.analogThrottle ?? 0)
+      : (this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0) - (this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0)
+    const str = analog
+      ? (this.analogSteer ?? 0)
+      : (this.keys.has('d') || this.keys.has('arrowright') ? 1 : 0) - (this.keys.has('a') || this.keys.has('arrowleft') ? 1 : 0)
+    const sprint = analog
+      ? Math.max(Math.abs(fwd), Math.abs(str)) > 0.85
+      : this.keys.has('shift')
     const cf = new THREE.Vector3()
     this.camera.getWorldDirection(cf)
     cf.y = 0
@@ -8958,7 +9024,7 @@ export class GameEngine {
       const eye = this.pos.clone().addScaledVector(dir, 0.35).add(new THREE.Vector3(0, 1.32, 0))
       this.camera.position.lerp(eye, 1 - Math.exp(-dt * 14))
       const lookC = this.pos.clone().addScaledVector(dir, 14).add(new THREE.Vector3(0, 1.05, 0))
-      if (this.shake > 0.01) {
+      if (this.shake > 0.01 && this.camShakeEnabled) {
         lookC.x += (Math.random() - 0.5) * this.shake * 0.7
         lookC.y += (Math.random() - 0.5) * this.shake * 0.7
         this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.3
@@ -9153,6 +9219,7 @@ export class GameEngine {
 
     this.hooks.onHud({
       speedKmh: Math.round(this.vel.length() * 3.6),
+      onFoot: this.onFoot,
       cash: save.cash,
       xp: save.xp,
       level: save.level,

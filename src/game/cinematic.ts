@@ -72,6 +72,7 @@ export const CinematicGradeShader = {
     uVignette: { value: 0.0 },
     uGrain: { value: 0.0 },
     uCA: { value: 0.0 },
+    uBrightness: { value: 1.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -86,6 +87,7 @@ export const CinematicGradeShader = {
     uniform float uVignette;
     uniform float uGrain;
     uniform float uCA;
+    uniform float uBrightness;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -106,6 +108,10 @@ export const CinematicGradeShader = {
       // vignette — pulls the eye to the road, hides edge cheapness
       float vig = smoothstep(1.0, 0.28, d * uVignette);
       col *= mix(0.82, 1.0, vig);
+
+      // player brightness (settings screen) — applied before grain so the
+      // grain floor stays constant across brightness levels
+      col *= uBrightness;
 
       // animated film grain — kills banding in the night sky
       float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 7.13) - 0.5;

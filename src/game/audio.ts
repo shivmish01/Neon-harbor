@@ -7,6 +7,12 @@
 export class Synth {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
+  /** SFX/ambience bus — everything except music routes through here so the
+      settings screen gets a real SFX slider (BayDay parity). */
+  private sfxBus: GainNode | null = null
+  private sfxVol = 1
+  private masterVol = 1
+  private musicVol = 1
   private engOsc: OscillatorNode | null = null
   private engOscRef2: OscillatorNode | null = null
   private engGain: GainNode | null = null
@@ -71,8 +77,11 @@ export class Synth {
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
     this.ctx = new AC()
     this.master = this.ctx.createGain()
-    this.master.gain.value = this.muted ? 0 : 0.5
+    this.master.gain.value = this.muted ? 0 : 0.5 * this.masterVol
     this.master.connect(this.ctx.destination)
+    this.sfxBus = this.ctx.createGain()
+    this.sfxBus.gain.value = this.sfxVol
+    this.sfxBus.connect(this.master)
 
     // Engine hum: two detuned saws through a lowpass.
     this.engOsc = this.ctx.createOscillator()
@@ -88,7 +97,7 @@ export class Synth {
     this.engOsc.connect(lp)
     osc2.connect(lp)
     lp.connect(this.engGain)
-    this.engGain.connect(this.master)
+    this.engGain.connect(this.sfxBus)
     this.engOsc.frequency.value = 55
     osc2.frequency.value = 55
     this.engOsc.start()
@@ -102,7 +111,7 @@ export class Synth {
     this.sirenGain = this.ctx.createGain()
     this.sirenGain.gain.value = 0
     this.sirenOsc.connect(this.sirenGain)
-    this.sirenGain.connect(this.master)
+    this.sirenGain.connect(this.sfxBus)
     this.sirenOsc.start()
 
     // Rain noise
@@ -121,7 +130,7 @@ export class Synth {
     this.rainGain.gain.value = 0
     src.connect(rainLp)
     rainLp.connect(this.rainGain)
-    this.rainGain.connect(this.master)
+    this.rainGain.connect(this.sfxBus)
     src.start()
     this.rainGain.gain.linearRampToValueAtTime(this.rainLevel * 0.045, this.ctx.currentTime + 1.5)
 
@@ -141,7 +150,7 @@ export class Synth {
     waveSrc.connect(waveBp)
     waveBp.connect(waveLp)
     waveLp.connect(this.beachGain)
-    this.beachGain.connect(this.master)
+    this.beachGain.connect(this.sfxBus)
     waveSrc.start()
 
     // City hum — low traffic rumble downtown, fades as you leave the core
@@ -155,7 +164,7 @@ export class Synth {
     this.cityGain.gain.value = 0
     citySrc.connect(cityLp)
     cityLp.connect(this.cityGain)
-    this.cityGain.connect(this.master)
+    this.cityGain.connect(this.sfxBus)
     citySrc.start()
 
     this.startMusic()
@@ -178,7 +187,7 @@ export class Synth {
   startMusic(): void {
     if (!this.ctx || !this.master || this.musicGain) return
     this.musicGain = this.ctx.createGain()
-    this.musicGain.gain.value = 0.14
+    this.musicGain.gain.value = 0.14 * this.musicVol
     // Adaptive filter: mellow lowpass at rest, opens wide under pressure
     this.musicFilter = this.ctx.createBiquadFilter()
     this.musicFilter.type = 'lowpass'
@@ -309,7 +318,25 @@ export class Synth {
   setMuted(m: boolean): void {
     this.muted = m
     if (this.master && this.ctx) {
-      this.master.gain.linearRampToValueAtTime(m ? 0 : 0.5, this.ctx.currentTime + 0.1)
+      this.master.gain.linearRampToValueAtTime(m ? 0 : 0.5 * this.masterVol, this.ctx.currentTime + 0.1)
+    }
+  }
+
+  /** Settings screen — 0..1 each. Applied live; stored here so a later setMuted
+      (or a fresh start() before the context existed) respects them. */
+  setVolumes(v: { master?: number; music?: number; sfx?: number }): void {
+    if (v.master !== undefined) this.masterVol = Math.max(0, Math.min(1, v.master))
+    if (v.sfx !== undefined) this.sfxVol = Math.max(0, Math.min(1, v.sfx))
+    if (v.music !== undefined) this.musicVol = Math.max(0, Math.min(1, v.music))
+    if (!this.ctx) return
+    if (v.master !== undefined && this.master) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.5 * this.masterVol, this.ctx.currentTime, 0.05)
+    }
+    if (v.sfx !== undefined && this.sfxBus) {
+      this.sfxBus.gain.setTargetAtTime(this.sfxVol, this.ctx.currentTime, 0.05)
+    }
+    if (v.music !== undefined && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(0.14 * Math.max(0, Math.min(1, v.music)), this.ctx.currentTime, 0.05)
     }
   }
 

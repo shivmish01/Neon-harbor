@@ -21,7 +21,7 @@ import CarShowroom from './components/CarShowroom'
 import { getSkin } from './game/content'
 
 type Screen = 'boot' | 'menu' | 'game'
-type Overlay = null | 'shop' | 'jobs' | 'pause' | 'help' | 'progress' | 'map'
+type Overlay = null | 'shop' | 'jobs' | 'pause' | 'help' | 'progress' | 'map' | 'settings'
 
 interface Toast {
   id: number
@@ -455,6 +455,15 @@ export default function App() {
     engine.setAutoQualityEnabled(true, isTouch ? 42 : software ? 24 : 30)
     engine.setUiTouch(isTouch)
     engine.setOnboardingActive(onboardStep !== null)
+    // Saved player settings (BayDay-parity settings screen) — applied before
+    // the first frame so there is no flash of the wrong brightness/quality.
+    {
+      const st = saveRef.current.settings
+      engine.setBrightness(st.brightness)
+      engine.camShakeEnabled = st.camShake
+      engine.setQualityPreset(st.quality)
+      engine.setVolumes({ master: st.masterVol, music: st.musicVol, sfx: st.sfxVol })
+    }
     engineRef.current = engine
     // Dev-only introspection handle for automated play-testing (position,
     // speed, stuck state). Never shipped — tree-shaken from release builds.
@@ -672,10 +681,11 @@ export default function App() {
   }, [overlay])
 
   // Pause only for modal overlays during gameplay — menus keep the city alive.
-  // Exception: the tactical map on touch is a non-modal side panel — the game
-  // keeps running so the player can navigate while driving.
+  // Exceptions: the tactical map on touch (non-modal side panel — navigate
+  // while driving) and the settings screen (non-modal: brightness and quality
+  // changes preview live over the running game, BayDay-style).
   useEffect(() => {
-    engineRef.current?.setPaused(screen === 'game' && (overlay !== null && !(isTouch && overlay === 'map')))
+    engineRef.current?.setPaused(screen === 'game' && (overlay !== null && !(isTouch && overlay === 'map') && overlay !== 'settings'))
     // Never leave a held touch button "stuck" when a menu opens over the game
     if (overlay !== null) engineRef.current?.touchReset()
     // Any menu opening exits photo mode cleanly
@@ -691,7 +701,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (screenRef.current !== 'game') return
-      setOverlay((o) => (o === 'map' ? null : o === null ? 'pause' : o === 'pause' ? null : o))
+      setOverlay((o) => (o === 'map' || o === 'settings' ? null : o === null ? 'pause' : o === 'pause' ? null : o))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -772,6 +782,27 @@ export default function App() {
     engineRef.current?.touchAnalog(null, null)
     engineRef.current?.touchReset()
     pushToast(s.controls === 'joystick' ? 'Joystick controls — push forward to drive' : 'Button controls', 'info')
+  }
+
+  // Settings screen (BayDay parity) — one mutation point: persists, mirrors to
+  // state, and live-applies whatever the engine can change on the fly.
+  const [settingsTab, setSettingsTab] = useState<'graphics' | 'audio' | 'controls'>('graphics')
+  const updateSettings = (patch: Partial<SaveData['settings']>) => {
+    const s = saveRef.current
+    s.settings = { ...s.settings, ...patch }
+    commit()
+    setSave({ ...s })
+    const eng = engineRef.current
+    if (!eng) return
+    if (patch.quality !== undefined) {
+      eng.setQualityPreset(patch.quality)
+      if (patch.quality === 'auto') eng.setAutoQualityEnabled(true)
+    }
+    if (patch.brightness !== undefined) eng.setBrightness(patch.brightness)
+    if (patch.camShake !== undefined) eng.camShakeEnabled = patch.camShake
+    if (patch.masterVol !== undefined || patch.musicVol !== undefined || patch.sfxVol !== undefined) {
+      eng.setVolumes({ master: s.settings.masterVol, music: s.settings.musicVol, sfx: s.settings.sfxVol })
+    }
   }
 
   useEffect(() => {
@@ -1397,6 +1428,7 @@ export default function App() {
                 top of the notification column, right under the minimap */}
             {isTouch && (!overlay || overlay === 'map') && (
               <div className="flex gap-2 pointer-events-auto">
+                {(hud.onFoot || hud.speedKmh < 25) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter car" tap="f" small />}
                 {(hud.nearGarage || hud.marker) && <TouchBtn engine={engineRef.current} label="E" aria="Accept job" tap="e" small />}
                 {hud.stuck && <TouchBtn engine={engineRef.current} label={<IcoReset />} aria="Reset car" tap="r" small />}
                 <button onClick={() => setOverlay(overlay === 'map' ? null : 'map')} className="touch-btn touch-btn-sm" aria-label="Map"><IcoMap /></button>
@@ -1700,6 +1732,7 @@ export default function App() {
                 <div className="flex gap-3 pointer-events-auto">
                   <TouchBtn engine={engineRef.current} label="◀" hold="a" />
                   <TouchBtn engine={engineRef.current} label="▶" hold="d" />
+                  {hud.onFoot && <TouchBtn engine={engineRef.current} label="RUN" aria="Sprint" hold="shift" small />}
                 </div>
                 {/* actions (top-right) + pedals (2x2 grid, bottom-right) */}
                 <div className="flex flex-col items-end gap-2 pointer-events-auto">
@@ -2200,6 +2233,7 @@ export default function App() {
             <button onClick={() => { setProgressTab('districts'); setOverlay('progress') }} className="menu-btn border-amber-400/60 text-amber-200">⚔️ DISTRICTS &amp; CREWS</button>
             <button onClick={() => setOverlay('shop')} className="menu-btn">GARAGE SHOP</button>
             <button onClick={() => setOverlay('help')} className="menu-btn">HOW TO PLAY</button>
+            <button onClick={() => { setSettingsTab('graphics'); setOverlay('settings') }} className="menu-btn">SETTINGS</button>
             <button
               onClick={() => {
                 // Full FTUE replay: clears both gates (tap-through onboarding
@@ -2219,9 +2253,6 @@ export default function App() {
             </button>
             <button onClick={toggleMute} className="menu-btn">{save.muted ? 'UNMUTE' : 'MUTE'}</button>
             <button onClick={toggleCycle} className="menu-btn">ENVIRONMENT CYCLE: {save.autoCycle ? 'ON' : 'OFF'}</button>
-            {isTouch && (
-              <button onClick={toggleControls} className="menu-btn">CONTROLS: {save.controls === 'joystick' ? 'JOYSTICK' : 'BUTTONS'}</button>
-            )}
             <button onClick={exportSave} className="menu-btn">EXPORT SAVE</button>
             <button onClick={() => fileRef.current?.click()} className="menu-btn">IMPORT SAVE</button>
             <input
@@ -2238,6 +2269,155 @@ export default function App() {
             <button onClick={quitToMenu} className="menu-btn">QUIT TO MENU</button>
             <div className="text-center text-[10px] tracking-[0.2em] text-slate-500 pt-1 select-none">
               {GAME_VERSION} · build {BUILD_HASH} · {BUILD_TIME}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= SETTINGS (BayDay parity — live over the game) =================
+          Graphics/Audio/Controls tabs; brightness and quality preview instantly
+          because the game keeps running behind this panel. Esc or ✕ closes. */}
+      {screen === 'game' && overlay === 'settings' && (
+        <div
+          className="absolute inset-0 z-40 bg-black/60 backdrop-blur-sm overflow-y-auto settings-overlay"
+          onClick={() => setOverlay(null)}
+        >
+          <div className="min-h-full flex items-center justify-center py-6 px-3" onClick={(e) => e.stopPropagation()}>
+            <div className="w-full max-w-xl rounded-2xl border border-slate-600/60 bg-slate-950/90 shadow-[0_8px_60px_rgba(0,0,0,0.7)] overflow-hidden">
+              <div className="flex items-center justify-between px-5 pt-4">
+                <h2 className="text-xl font-black text-white tracking-[0.25em]">SETTINGS</h2>
+                <button onClick={() => setOverlay(null)} className="text-slate-400 hover:text-white text-2xl leading-none px-2" aria-label="Close settings">✕</button>
+              </div>
+              <div className="flex gap-5 px-5 mt-3 border-b border-slate-700/60">
+                {(['graphics', 'audio', 'controls'] as const).map((t) => (
+                  <button
+                    key={t}
+                    onClick={() => setSettingsTab(t)}
+                    className={`pb-2 text-sm font-bold tracking-[0.2em] uppercase transition-colors ${settingsTab === t ? 'text-fuchsia-400 border-b-2 border-fuchsia-500' : 'text-slate-400 hover:text-slate-200'}`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+
+              <div className="px-5 py-5 flex flex-col gap-5">
+                {settingsTab === 'graphics' && (
+                  <>
+                    <div>
+                      <div className="text-[11px] tracking-[0.2em] text-slate-400 mb-2">QUALITY PRESET</div>
+                      <div className="flex gap-2">
+                        {(['auto', 'low', 'medium', 'high'] as const).map((q) => (
+                          <button
+                            key={q}
+                            onClick={() => updateSettings({ quality: q })}
+                            className={`flex-1 py-2 rounded-lg text-xs font-bold tracking-widest uppercase border transition-colors ${
+                              save.settings.quality === q
+                                ? 'bg-fuchsia-500/20 border-fuchsia-500 text-fuchsia-300'
+                                : 'border-slate-600 text-slate-400 hover:border-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-2">
+                        Auto steps down if your machine can't hold the frame rate. Low cools hot laptops; High is the full neon look.
+                      </p>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[11px] tracking-[0.2em] text-slate-400 mb-2">
+                        <span>BRIGHTNESS</span>
+                        <span className="text-slate-300">{Math.round(save.settings.brightness * 100)}%</span>
+                      </div>
+                      <input
+                        type="range" min={60} max={140} step={5}
+                        value={Math.round(save.settings.brightness * 100)}
+                        onChange={(e) => updateSettings({ brightness: Number(e.target.value) / 100 })}
+                        className="w-full accent-cyan-400"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-2">Raise it if the night streets feel too dark — applies instantly.</p>
+                    </div>
+                  </>
+                )}
+
+                {settingsTab === 'audio' && (
+                  <>
+                    {([
+                      ['MASTER VOLUME', 'masterVol'],
+                      ['MUSIC', 'musicVol'],
+                      ['SOUND EFFECTS', 'sfxVol'],
+                    ] as const).map(([label, key]) => (
+                      <div key={key}>
+                        <div className="flex justify-between text-[11px] tracking-[0.2em] text-slate-400 mb-2">
+                          <span>{label}</span>
+                          <span className="text-slate-300">{Math.round(save.settings[key] * 100)}%</span>
+                        </div>
+                        <input
+                          type="range" min={0} max={100} step={5}
+                          value={Math.round(save.settings[key] * 100)}
+                          onChange={(e) => updateSettings({ [key]: Number(e.target.value) / 100 })}
+                          className="w-full accent-cyan-400"
+                        />
+                      </div>
+                    ))}
+                    <button onClick={toggleMute} className="menu-btn">{save.muted ? 'UNMUTE ALL' : 'MUTE ALL'}</button>
+                  </>
+                )}
+
+                {settingsTab === 'controls' && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] tracking-[0.2em] text-slate-400">CAMERA SHAKE</span>
+                      <button
+                        onClick={() => updateSettings({ camShake: !save.settings.camShake })}
+                        className={`px-4 py-1.5 rounded-lg text-xs font-bold tracking-widest border transition-colors ${
+                          save.settings.camShake
+                            ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300'
+                            : 'border-slate-600 text-slate-400'
+                        }`}
+                      >
+                        {save.settings.camShake ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                    {isTouch && (
+                      <div>
+                        <div className="text-[11px] tracking-[0.2em] text-slate-400 mb-2">TOUCH CONTROLS</div>
+                        <div className="flex gap-2">
+                          {(['joystick', 'buttons'] as const).map((c) => (
+                            <button
+                              key={c}
+                              onClick={() => { if (save.controls !== c) toggleControls() }}
+                              className={`flex-1 py-2 rounded-lg text-xs font-bold tracking-widest uppercase border transition-colors ${
+                                save.controls === c
+                                  ? 'bg-fuchsia-500/20 border-fuchsia-500 text-fuchsia-300'
+                                  : 'border-slate-600 text-slate-400 hover:border-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {c}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-[11px] tracking-[0.2em] text-slate-400 mb-2">KEYBOARD</div>
+                      <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs text-slate-300">
+                        <span><b className="text-cyan-300">W A S D</b> — drive / walk</span>
+                        <span><b className="text-cyan-300">SHIFT</b> — nitro / sprint</span>
+                        <span><b className="text-cyan-300">SPACE</b> — handbrake</span>
+                        <span><b className="text-cyan-300">F</b> — exit / enter / jack</span>
+                        <span><b className="text-cyan-300">E</b> — take job</span>
+                        <span><b className="text-cyan-300">C</b> — camera</span>
+                        <span><b className="text-cyan-300">M</b> — map</span>
+                        <span><b className="text-cyan-300">B</b> — bullet time</span>
+                        <span><b className="text-cyan-300">R</b> — back on road (unstick)</span>
+                        <span><b className="text-cyan-300">H</b> — horn</span>
+                        <span><b className="text-cyan-300">ESC</b> — pause</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>

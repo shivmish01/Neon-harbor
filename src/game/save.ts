@@ -83,6 +83,16 @@ export interface SaveData {
   /** broken part id from the last WRECK (see BREAKDOWNS). Null = nothing broken.
       The part carries a driving penalty until the garage repairs it. */
   breakdown: string | null
+  /** Player settings (BayDay-parity settings screen, Phase A2). Deep-merged in
+      loadSave so old saves gain the block without migration. */
+  settings: {
+    quality: 'auto' | 'low' | 'medium' | 'high'
+    brightness: number // 0.6–1.4, 1 = the graded default look
+    masterVol: number // 0–1
+    musicVol: number // 0–1
+    sfxVol: number // 0–1 (engine, sirens, ambience, UI blips)
+    camShake: boolean
+  }
 }
 
 const KEY = 'neon-harbor-save-v1'
@@ -120,6 +130,7 @@ export function defaultSave(): SaveData {
     laps: 0,
     zonesSeen: [],
     breakdown: null,
+    settings: { quality: 'auto', brightness: 1, masterVol: 1, musicVol: 1, sfxVol: 1, camShake: true },
   }
 }
 
@@ -156,6 +167,7 @@ export function loadSave(): SaveData {
       breakdown: parsed.breakdown ?? null,
       bank: parsed.bank ?? 0,
       clockMin: parsed.clockMin ?? 22 * 60,
+      settings: { ...base.settings, ...(parsed.settings ?? {}) },
     }
     // Legacy Early Access demo: fullAccess/legend granted everything locally.
     // Keep whatever items the player already owned (it was a free demo), but
