@@ -136,6 +136,7 @@ const CRED_STEPS = [100, 250, 500, 900]
 
 // ---------- First-night onboarding (shown once, skippable with T) ----------
 const TUTORIAL_STEPS: { title: string; hint: string }[] = [
+  { title: 'WALK to your car — press F', hint: "You're on foot — WASD to walk. Your ride is the one with the cyan glow. Press F at the door." },
   { title: 'HOLD W — accelerate', hint: 'WASD or arrow keys drive the car. Get moving!' },
   { title: 'STEER with A / D', hint: 'Tap A or D while moving to turn. Try a corner.' },
   { title: 'HOLD SHIFT — nitro boost', hint: 'Nitro recharges on its own. Use it on straights.' },
@@ -7341,6 +7342,13 @@ export class GameEngine {
     if (this.mission) { this.hooks.onToast('Finish the job first — no walking out on a contract', 'info'); return }
     if (this.heat > 0.5) { this.hooks.onToast('Lose the heat first — bailing now means losing your car', 'warn'); return }
     if (this.vel.length() * 3.6 > 25) { this.hooks.onToast('Too fast to bail — slow under 25 km/h', 'info'); return }
+    this.placeFootBesideCar()
+  }
+
+  /** Shared placement: walker appears at the driver's door, car parks itself
+      (engine off, quiet underglow, DRL blades stay lit). Used by F-bail AND
+      the BayDay-style on-foot game start. */
+  private placeFootBesideCar(): void {
     this.ensureFootMesh()
     if (!this.footMesh) return
     const side = new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading))
@@ -9173,6 +9181,7 @@ export class GameEngine {
       const spKmh = this.vel.length() * 3.6
       const steering = this.keys.has('a') || this.keys.has('d') || this.keys.has('arrowleft') || this.keys.has('arrowright')
       const checks = [
+        !this.onFoot, // step 1: BayDay start — walk to the car and get in
         spKmh > 5,
         spKmh > 8 && steering,
         this.boosting || this.boost < 95,
@@ -9958,6 +9967,30 @@ export class GameEngine {
       // Snap camera behind the car for a clean transition
       const dir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
       this.camera.position.copy(this.pos.clone().addScaledVector(dir, -this.camDist).add(new THREE.Vector3(0, 4.4, 0)))
+      this.maybeFootStart()
+    }
+  }
+
+  // ---- BayDay-style start: the night begins ON FOOT beside your car ----
+  private footStartDone = false
+  private footStartWanted = false
+  /** App enables this for normal boots (not ?skipOnboard test entry). */
+  setFootStart(on: boolean): void { this.footStartWanted = on }
+
+  /** First transition out of attract = game start. BayDay spawns the player
+      on the pavement, not behind the wheel: park the car, stand the walker
+      at the driver's door, let the player walk up and take it (F). Runs once
+      per engine lifetime — arrests/wrecks/tows still release you IN the car. */
+  private maybeFootStart(): void {
+    if (this.footStartDone || !this.footStartWanted || this.attract) return
+    this.footStartDone = true
+    this.vel.set(0, 0, 0)
+    this.resetToRoad()
+    this.placeFootBesideCar()
+    if (this.footMesh) {
+      const dir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
+      this.camera.position.copy(this.footMesh.position.clone().addScaledVector(dir, -5.2).add(new THREE.Vector3(0, 2.8, 0)))
+      this.camera.lookAt(this.footMesh.position.x, 1.2, this.footMesh.position.z)
     }
   }
 

@@ -160,10 +160,13 @@ export default function App() {
   // NOTE: no cleanup on the timeout — hud updates re-run this effect every
   // frame and a cleanup would cancel the scheduled advance. obAdvRef already
   // guarantees it schedules exactly once per step.
+  // Remembers the BayDay start (spawned on foot) so step 1 completes on F-enter
+  const obFootRef = useRef(false)
   useEffect(() => {
     if (!isTouch || onboardStep === null || obAdvRef.current) return
+    if (hud?.onFoot) obFootRef.current = true
     const done =
-      (onboardStep === 1 && (hud?.speedKmh ?? 0) > 8) ||
+      (onboardStep === 1 && !!hud && ((obFootRef.current && !hud.onFoot) || hud.speedKmh > 8)) ||
       (onboardStep === 3 && !!hud && (hud.boosting || hud.boost < 95)) ||
       (onboardStep === 4 && !!hud?.nearGarage)
     if (!done) return
@@ -463,6 +466,7 @@ export default function App() {
       engine.camShakeEnabled = st.camShake
       engine.setQualityPreset(st.quality)
       engine.setVolumes({ master: st.masterVol, music: st.musicVol, sfx: st.sfxVol })
+      engine.setFootStart(!skipOnboard)
     }
     engineRef.current = engine
     // Dev-only introspection handle for automated play-testing (position,
@@ -2032,20 +2036,30 @@ export default function App() {
 
           {/* ================= TOUCH FLOW — show, don't tell ================= */}
 
-          {/* touch step 1 — hand on the joystick: PUSH UP = DRIVE.
-              The hand VANISHES the moment the car moves — show, then get out. */}
+          {/* touch step 1 — BayDay start: ON FOOT first. Hand points at the F
+              button until the player walks to the car and taps it; then it
+              becomes the classic push-to-drive step. */}
           {isTouch && onboardStep === 1 && (
-            <>
-              {(hud?.speedKmh ?? 0) <= 8 && <GuideHand variant="push" style={{ left: '2.85rem', bottom: '5rem' }} />}
-              <div className={`gchip${(hud?.speedKmh ?? 0) > 8 ? ' gchip-done' : ''}`} style={{ left: '1rem', bottom: '12.3rem' }}>
-                {(hud?.speedKmh ?? 0) > 8 ? '✓ GO!' : 'PUSH UP — DRIVE'}
-              </div>
-              {obFallback && (
-                <button className="gskip" style={{ left: '50%', transform: 'translateX(-50%)', bottom: '1.2rem' }} onClick={() => setOnboardStep(2)}>
-                  SKIP →
-                </button>
-              )}
-            </>
+            hud?.onFoot ? (
+              <>
+                <GuideHand variant="tap" style={{ right: '0.9rem', top: '11.4rem' }} />
+                <div className="gchip" style={{ right: '1rem', top: '15.6rem' }}>
+                  WALK to your car — tap F
+                </div>
+              </>
+            ) : (
+              <>
+                {(hud?.speedKmh ?? 0) <= 8 && <GuideHand variant="push" style={{ left: '2.85rem', bottom: '5rem' }} />}
+                <div className={`gchip${(hud?.speedKmh ?? 0) > 8 ? ' gchip-done' : ''}`} style={{ left: '1rem', bottom: '12.3rem' }}>
+                  {(hud?.speedKmh ?? 0) > 8 ? '✓ GO!' : 'PUSH UP — DRIVE'}
+                </div>
+                {obFallback && (
+                  <button className="gskip" style={{ left: '50%', transform: 'translateX(-50%)', bottom: '1.2rem' }} onClick={() => setOnboardStep(2)}>
+                    SKIP →
+                  </button>
+                )}
+              </>
+            )
           )}
 
           {/* touch step 2 — hand swipes the right half: SWIPE = STEER.
@@ -2123,14 +2137,26 @@ export default function App() {
 
           {/* ================= DESKTOP FLOW — key-cap cards ================= */}
 
-          {/* desktop step 1 — drive */}
+          {/* desktop step 1 — BayDay start: on foot first, then the wheel */}
           {!isTouch && onboardStep === 1 && (
             <div className="onboard-card onboard-card-low">
-              <div className="text-[11px] tracking-[0.3em] text-cyan-300 font-bold">YOUR WHEEL</div>
-              <div className="text-white font-bold mt-1 text-sm leading-snug">
-                Hold <span className="key-cap">W</span> to speed up, steer with <span className="key-cap">A</span>/<span className="key-cap">D</span> — try it!
-              </div>
-              <button className="onboard-next mt-3" onClick={() => setOnboardStep(2)}>GOT IT →</button>
+              {hud?.onFoot ? (
+                <>
+                  <div className="text-[11px] tracking-[0.3em] text-cyan-300 font-bold">YOUR RIDE</div>
+                  <div className="text-white font-bold mt-1 text-sm leading-snug">
+                    You start on foot — walk with <span className="key-cap">W</span><span className="key-cap">A</span><span className="key-cap">S</span><span className="key-cap">D</span>, then press <span className="key-cap">F</span> at your car to get in.
+                  </div>
+                  <button className="onboard-next mt-3" onClick={() => setOnboardStep(2)}>GOT IT →</button>
+                </>
+              ) : (
+                <>
+                  <div className="text-[11px] tracking-[0.3em] text-cyan-300 font-bold">YOUR WHEEL</div>
+                  <div className="text-white font-bold mt-1 text-sm leading-snug">
+                    Hold <span className="key-cap">W</span> to speed up, steer with <span className="key-cap">A</span>/<span className="key-cap">D</span> — try it!
+                  </div>
+                  <button className="onboard-next mt-3" onClick={() => setOnboardStep(2)}>GOT IT →</button>
+                </>
+              )}
             </div>
           )}
 
