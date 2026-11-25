@@ -85,6 +85,10 @@ export interface HudState {
   worldKm: number
   /** broken part id (see BREAKDOWNS) — null when nothing is broken */
   breakdown: string | null
+  /** BayDay money split: garage bank (safe) vs carried cash (fines bite it). */
+  bank: number
+  /** In-game clock "DAY · HH:MM" — 1 real second = 1 game minute. */
+  clock: string
   /** BayDay-style route distance in meters — null when no mission/destination is set */
   destDist: number | null
 }
@@ -250,6 +254,16 @@ interface ContractMarker {
 
 function blockOrigin(i: number): number {
   return -HALF + ROAD + i * CELL
+}
+
+/** In-game clock ("MON · 22:04") from minutes-since-midnight. Pure flavor. */
+const CLOCK_DOW = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
+function formatClock(clockMin: number): string {
+  const day = Math.floor(clockMin / 1440) % 7
+  const m = Math.max(0, Math.floor(clockMin % 1440))
+  const hh = String(Math.floor(m / 60)).padStart(2, '0')
+  const mm = String(m % 60).padStart(2, '0')
+  return `${CLOCK_DOW[day]} · ${hh}:${mm}`
 }
 
 function seededRand(seed: number): () => number {
@@ -480,6 +494,10 @@ export class GameEngine {
   private tutDriveTime = 0
   private mission: Mission | null = null
   private nearGarage = false
+  /** BayDay economy: edge trigger for the garage auto-deposit (once per visit). */
+  private wasNearGarage = false
+  /** Real seconds banked toward the next clock persist (save every ~60s). */
+  private clockSaveAccum = 0
   private camDist = 10
 
   // Living city
@@ -6343,6 +6361,15 @@ export class GameEngine {
       ;(this.markerBeacon.material as THREE.MeshBasicMaterial).opacity = 0.25 + Math.sin(this.time * 4) * 0.12
       this.markerBeacon.rotation.y += dt
     }
+    // BayDay HUD clock: 1 real second = 1 game minute; persist ~every 60s
+    const clockSave = this.hooks.getSave()
+    clockSave.clockMin += dt
+    this.clockSaveAccum += dt
+    if (this.clockSaveAccum >= 60) {
+      this.clockSaveAccum = 0
+      this.hooks.commit()
+    }
+
     this.hudTimer += dt
     if (this.hudTimer > 0.1) {
       this.hudTimer = 0
@@ -6800,6 +6827,16 @@ export class GameEngine {
     }
 
     this.nearGarage = this.pos.distanceTo(this.garagePos) < 17
+    // BayDay economy: the garage is your bank. Arriving with more than $500
+    // carried auto-deposits the surplus (edge-triggered, once per visit).
+    if (this.nearGarage && !this.wasNearGarage && !this.attract && save.cash > 500) {
+      const dep = save.cash - 500
+      save.bank += dep
+      save.cash = 500
+      this.hooks.commit()
+      this.hooks.onToast(`Garage banked $${dep} — you carry $500, fines can't touch the rest`, 'cash')
+    }
+    this.wasNearGarage = this.nearGarage
 
     // Apply to meshes
     this.car.position.copy(this.pos)
@@ -6998,14 +7035,24 @@ export class GameEngine {
     this.hooks.onWrecked()
   }
 
+  /** BayDay money: spend from carried cash first, then the garage bank. */
+  private spendCash(save: SaveData, amount: number): boolean {
+    if (save.cash + save.bank < amount) return false
+    const fromCash = Math.min(save.cash, amount)
+    save.cash -= fromCash
+    save.bank -= amount - fromCash
+    return true
+  }
+
   /** After WRECKED: pay the tow, the car is hauled to the garage, patched to 45%. */
   towToGarage(): void {
     if (!this.wrecked) return
     const save = this.hooks.getSave()
     const firstTow = save.stats.tows === 0
-    // Design 4.5: tow = 10% of cash, min $50, max $250 (never more than you have)
-    const fee = firstTow ? 0 : Math.min(save.cash, Math.max(50, Math.min(250, Math.round(save.cash * 0.1))))
-    save.cash -= fee
+    // Design 4.5: tow = 10% of your money (cash + bank), min $50, max $250
+    const worth = save.cash + save.bank
+    const fee = firstTow ? 0 : Math.min(worth, Math.max(50, Math.min(250, Math.round(worth * 0.1))))
+    this.spendCash(save, fee)
     save.stats.tows += 1
     this.damage = 45
     this.damageCommitAt = 45
@@ -7057,8 +7104,8 @@ export class GameEngine {
     const save = this.hooks.getSave()
     const firstRepair = save.stats.repairs === 0
     const cost = this.totalRepairCost()
-    if ((this.damage < 1 && !save.breakdown) || save.cash < cost) return false
-    save.cash -= cost
+    if ((this.damage < 1 && !save.breakdown) || save.cash + save.bank < cost) return false
+    this.spendCash(save, cost)
     save.stats.repairs += 1
     this.damage = 0
     this.damageCommitAt = 0
@@ -9161,6 +9208,8 @@ export class GameEngine {
       })(),
       worldKm: Math.round(this.worldKm * 10) / 10,
       breakdown: save.breakdown ?? null,
+      bank: save.bank,
+      clock: formatClock(save.clockMin),
       destDist: this.mission || this.destination
         ? Math.round(Math.hypot((this.navTarget()?.x ?? this.pos.x) - this.pos.x, (this.navTarget()?.z ?? this.pos.z) - this.pos.z))
         : null,

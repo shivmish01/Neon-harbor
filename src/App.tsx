@@ -879,12 +879,14 @@ export default function App() {
       pushToast(`Requires level ${minLevel}`, 'warn')
       return
     }
-    if (s.cash < price) {
+    if (s.cash + s.bank < price) {
       engine?.playDenied()
-      pushToast('Not enough cash — take on more jobs!', 'warn')
+      pushToast('Not enough money — take on more jobs!', 'warn')
       return
     }
-    s.cash -= price
+    const fromCash = Math.min(s.cash, price)
+    s.cash -= fromCash
+    s.bank -= price - fromCash
     s.owned.push(id)
     engine?.playBuy()
     engine?.unlockAchievement(SKINS.some((k) => k.id === id) ? 'buy-skin' : 'buy-theme')
@@ -903,12 +905,14 @@ export default function App() {
     const lv = s.upgrades[id] ?? 0
     if (lv >= def.max) return
     const price = def.prices[lv]
-    if (s.cash < price) {
+    if (s.cash + s.bank < price) {
       engine?.playDenied()
-      pushToast('Not enough cash — take on more jobs!', 'warn')
+      pushToast('Not enough money — take on more jobs!', 'warn')
       return
     }
-    s.cash -= price
+    const fromCash = Math.min(s.cash, price)
+    s.cash -= fromCash
+    s.bank -= price - fromCash
     s.upgrades[id] = lv + 1
     engine?.playBuy()
     commit()
@@ -1229,6 +1233,14 @@ export default function App() {
           {/* top-left: cash / level — one slim chip on mobile, full panel on desktop */}
           <div className={`absolute top-4 left-4 z-20 ${isTouch ? 'flex items-center gap-1.5' : 'space-y-2'}`}>
             <div className={`hud-panel font-bold text-emerald-400 ${isTouch ? 'text-sm px-2.5 py-1.5' : 'text-2xl'}`}>${hud.cash.toLocaleString()}</div>
+            {(hud.bank > 0 || !isTouch) && (
+              <div
+                className={`hud-panel font-bold text-sky-300 ${isTouch ? 'text-[11px] px-2 py-1.5' : 'text-sm px-3 py-1'}`}
+                title="Garage bank — surplus auto-deposits when you visit the garage"
+              >
+                🏦 ${hud.bank.toLocaleString()}
+              </div>
+            )}
             {hud.chainMult > 1 && (
               <div className="hud-panel border-fuchsia-400/60 text-fuchsia-300 text-xs font-black tracking-widest animate-pulse">
                 STREET CRED ×{hud.chainMult.toFixed(2)}
@@ -2263,6 +2275,7 @@ export default function App() {
             >
               <div className="flex items-center justify-between px-2 py-1 bg-slate-900/95 border-b border-slate-700">
                 <span className="text-[10px] tracking-[0.25em] text-slate-300 font-bold">CITY MAP</span>
+                <span className="text-[10px] font-bold text-cyan-200 tracking-widest">{hud?.clock ?? ''}</span>
                 <button
                   onClick={() => setOverlay(null)}
                   className="text-slate-400 hover:text-white text-base leading-none px-1"
@@ -2314,6 +2327,7 @@ export default function App() {
               />
               <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-600/80 max-w-[94vw]">
                 <span className="text-[10px] tracking-[0.25em] text-slate-400">TAP MAP TO SET ROUTE</span>
+                <span className="text-[10px] font-bold text-cyan-200 tracking-widest border border-cyan-400/40 rounded-full px-2 py-0.5">{hud?.clock ?? ''}</span>
                 {engineRef.current?.getMapPois().map((poi) => (
                   <button
                     key={poi.id}

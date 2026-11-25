@@ -34,6 +34,12 @@ export interface NightShift {
 
 export interface SaveData {
   cash: number
+  /** BayDay-style garage bank: surplus auto-deposits at the garage (above
+      $500 carried). Purchases draw cash first, then bank. Fines bite cash. */
+  bank: number
+  /** In-game clock in minutes from midnight (1 real second = 1 game minute).
+      Pure flavor that drives the HUD/day-name — never gates anything. */
+  clockMin: number
   xp: number
   level: number
   shards: string[] // collected shard ids
@@ -84,6 +90,8 @@ const KEY = 'neon-harbor-save-v1'
 export function defaultSave(): SaveData {
   return {
     cash: 250,
+    bank: 0,
+    clockMin: 22 * 60, // the harbor opens at night — 22:00
     xp: 0,
     level: 1,
     shards: [],
@@ -146,6 +154,8 @@ export function loadSave(): SaveData {
       laps: parsed.laps ?? 0,
       zonesSeen: parsed.zonesSeen ?? [],
       breakdown: parsed.breakdown ?? null,
+      bank: parsed.bank ?? 0,
+      clockMin: parsed.clockMin ?? 22 * 60,
     }
     // Legacy Early Access demo: fullAccess/legend granted everything locally.
     // Keep whatever items the player already owned (it was a free demo), but
