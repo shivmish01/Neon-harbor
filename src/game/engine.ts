@@ -513,6 +513,8 @@ export class GameEngine {
     pausing: boolean; pauseLeft: number; pauseT: number; glanceT: number
     /** horn panic: dive directly away from the car for this many seconds */
     panicT: number
+    /** BayDay street-life streaming: countdown to the next distance check */
+    streamT: number
     dog?: THREE.Group
     /** v2.1 zone wardrobe — shirt material refs + base colour for per-city re-tint */
     shirtMats?: THREE.MeshStandardMaterial[]
@@ -10764,6 +10766,7 @@ export class GameEngine {
         pauseT: 4 + rand() * 14,
         glanceT: 0,
         panicT: 0,
+        streamT: 2 + rand() * 3,
         dog: undefined as THREE.Group | undefined,
         shirtMats,
         baseShirt,
@@ -10777,6 +10780,36 @@ export class GameEngine {
       }
       this.peds.push(ped)
     }
+  }
+
+  /** BayDay street-life streaming: move a far-away walker onto a sidewalk
+      45–95m from the player (1–2 roads off their position), walking. Keeps
+      the fixed crowd budget dense around you without adding render cost. */
+  private streamPedNear(p: (typeof this.peds)[number]): void {
+    const axis: 'x' | 'z' = Math.random() > 0.5 ? 'x' : 'z'
+    const playerC = axis === 'x' ? this.pos.z : this.pos.x
+    const idx = Math.round((playerC + HALF - ROAD / 2) / CELL)
+    const step = Math.random() > 0.5 ? 1 : 2
+    const laneIdx = Math.max(0, Math.min(N, idx + (Math.random() > 0.5 ? step : -step)))
+    const c = -HALF + ROAD / 2 + laneIdx * CELL
+    const off = (Math.random() > 0.5 ? 1 : -1) * (ROAD / 2 + 1.5)
+    const lane = c + off
+    const alongP = axis === 'x' ? this.pos.x : this.pos.z
+    const along = Math.max(-(HALF - 10), Math.min(HALF - 10, alongP + (Math.random() > 0.5 ? 1 : -1) * (45 + Math.random() * 50)))
+    p.axis = axis
+    p.x = axis === 'x' ? along : lane
+    p.z = axis === 'x' ? lane : along
+    p.dir = Math.random() > 0.5 ? 1 : -1
+    p.crossing = 0
+    p.pausing = false
+    p.pauseLeft = 0
+    p.panicT = 0
+    p.glanceT = 0
+    p.pauseT = 3 + Math.random() * 8
+    p.mesh.position.set(p.x, 0, p.z)
+    p.mesh.rotation.x = 0
+    p.idle?.stop()
+    p.walk.reset().play()
   }
 
   private updatePedestrians(dt: number): void {
@@ -10829,6 +10862,13 @@ export class GameEngine {
       const dx = p.x - this.pos.x
       const dz = p.z - this.pos.z
       const d2 = dx * dx + dz * dz
+      // BayDay street-life streaming: walkers far from the player recycle into
+      // the sidewalks around them, so the crowd is dense where you actually are
+      p.streamT -= dt
+      if (p.streamT <= 0) {
+        p.streamT = 1.5 + Math.random() * 2
+        if (!p.beach && d2 > 130 * 130) this.streamPedNear(p)
+      }
       const carSpeed = this.vel.length()
       const speed = (d2 < 49 && carSpeed > 4 ? 5 : p.baseSpeed) * (p.glanceT > 0 ? 0.35 : 1)
       // Horn panic: dive straight away from the car for a couple of seconds
