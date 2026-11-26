@@ -195,6 +195,7 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
   tex.flipY = false // glTF UV convention
   const cityMaterial = new THREE.MeshStandardMaterial({
     map: tex,
+    color: 0xb9c3d6, // cool moonlit cast — kills the pink toy-plastic read
     emissive: 0xffffff,
     emissiveMap: tex,
     emissiveIntensity: 0.38,

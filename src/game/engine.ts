@@ -606,7 +606,7 @@ export class GameEngine {
     this.renderer = renderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.25 : 1.5))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.9
+    this.renderer.toneMappingExposure = 1.55
     // Real-time shadows — the single biggest realism lift in the whole render
     this.renderer.shadowMap.enabled = true
     // BayDay-style shadow budget: the sun/moon shadow pass is the most expensive
@@ -630,7 +630,7 @@ export class GameEngine {
       new THREE.WebGLRenderTarget(Math.max(1, bufSize.x), Math.max(1, bufSize.y), { type: THREE.HalfFloatType, samples: this.lowPower ? 2 : 4 }),
     )
     this.composer.addPass(new RenderPass(this.scene, this.camera))
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.52, 0.65, 0.62)
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.32, 0.4, 0.85)
     this.composer.addPass(this.bloomPass)
     // Cinematic finishing pass: vignette + film grain + chromatic aberration.
     // Cheap (one fullscreen quad) and transforms the flat game render into
@@ -1178,6 +1178,7 @@ export class GameEngine {
       for (let j = 0; j < N; j++) {
         if (i === GARAGE_I && j === GARAGE_J) continue // garage plaza
         const dist = districtOf(i, j)
+        if (dist === 'park') continue // park blocks — green space built by genCityParks()
         const bx = blockOrigin(i)
         const bz = blockOrigin(j)
         for (let li = 0; li < 2; li++) {
@@ -1187,23 +1188,28 @@ export class GameEngine {
             if (i === 7 && j === 3 && li === 1 && lj === 0) continue // Beijing pagoda
             if (i === 4 && j === 7) continue // Construction stunt yard (whole block)
             if (i === 3 && j === 7 && li === 0 && lj === 0) continue // dirt-pile corner
-            if (rand() < (dist === 'construction' ? 0.42 : 0.16)) continue // empty lot
+            if (rand() < (dist === 'construction' ? 0.42 : dist === 'port' ? 0.3 : dist === 'strip' ? 0.1 : 0.16)) continue // empty lot
             const lotW = BLOCK / 2
             const w = lotW - 3 - rand() * 3
             const d = lotW - 3 - rand() * 3
             const tall = dist === 'downtown'
-            const flat = dist === 'construction'
+            const flat = dist === 'construction' || dist === 'port'
             const terraced = dist === 'london'
-            const podium = !flat && !terraced && rand() < (tall ? 0.55 : 0.3)
-            const hBase = flat ? 7 + rand() * 9 : tall ? 26 + rand() * 34 : terraced ? 8 + rand() * 10 : 12 + rand() * 16
+            const podium = !flat && !terraced && rand() < (tall ? 0.55 : dist === 'strip' ? 0.5 : 0.28)
+            const hBase = flat
+              ? (dist === 'port' ? 7 + rand() * 5 : 7 + rand() * 9)
+              : tall ? 26 + rand() * 34
+              : terraced ? 8 + rand() * 10
+              : dist === 'uptown' ? 12 + rand() * 9
+              : 11 + rand() * 9
             const h = podium ? Math.min(hBase, 15) : hBase
             const x = bx + li * lotW + lotW / 2 + (rand() - 0.5) * 2
             const z = bz + lj * lotW + lotW / 2 + (rand() - 0.5) * 2
-            const signs = dist === 'beijing' ? 4 : dist === 'downtown' ? 2 : 1
+            const signs = dist === 'beijing' ? 4 : dist === 'strip' ? 3 : dist === 'downtown' ? 2 : 1
             const baseKind: 'skyscraper' | 'midrise' | 'lowrise' = flat ? 'lowrise' : terraced ? (rand() < 0.65 ? 'lowrise' : 'midrise') : tall && !podium ? 'skyscraper' : 'midrise'
             const place = (p: Placement) => {
               placements.push(p)
-              if (dist === 'beijing') marketPlacements.push(p)
+              if (dist === 'beijing' || dist === 'strip') marketPlacements.push(p)
               this.buildings.push({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 })
             }
             place({ x, z, w, h, d, tint: 0.75 + rand() * 0.5, signs, model: pickModel(baseKind, rand), rot: Math.floor(rand() * 4), dist })
@@ -1213,7 +1219,7 @@ export class GameEngine {
               place({
                 x: x + (rand() - 0.5) * 2, z: z + (rand() - 0.5) * 2,
                 w: w * 0.55, h: th, d: d * 0.55, tint: 0.9 + rand() * 0.4,
-                signs: dist === 'beijing' ? 2 : 1,
+                signs: dist === 'beijing' ? 2 : dist === 'strip' ? 2 : 1,
                 model: pickModel(tall ? 'skyscraper' : 'midrise', rand), rot: Math.floor(rand() * 4),
                 dist,
               })
@@ -1339,6 +1345,8 @@ export class GameEngine {
     this.genHarborProps(rand)
     this.genStreetFoliage()
     this.genStreetFurniture(rand)
+    this.genCityParks(rand)
+    this.genPortYard(rand)
     this.genBillboards()
     this.genSkyline()
     this.genSky()
@@ -1978,6 +1986,171 @@ export class GameEngine {
       new THREE.CylinderGeometry(0.29, 0.29, 0.07, 10).translate(0, 0.75, 0),
     ])!
     addInstanced(binGeom, new THREE.MeshStandardMaterial({ color: 0x2e4438, roughness: 0.8, metalness: 0.2 }), bins, 0.32)
+  }
+
+  /** Park blocks — real open green space: paths, tree clusters, benches,
+      lamps and a fountain. The old map had zero parks; the new city plan
+      weaves four of them through the districts. */
+  private genCityParks(rand: () => number): void {
+    const pathMat = new THREE.MeshStandardMaterial({ color: 0x4c5560, roughness: 0.95 })
+    const trunkGeom = new THREE.CylinderGeometry(0.14, 0.24, 2.8, 6)
+    trunkGeom.translate(0, 1.4, 0)
+    const canopyGeom = mergeGeometries([
+      new THREE.IcosahedronGeometry(1.5, 0).translate(0, 3.7, 0),
+      new THREE.IcosahedronGeometry(1.1, 0).translate(0.85, 3.15, 0.3),
+      new THREE.IcosahedronGeometry(1.0, 0).translate(-0.75, 3.25, -0.35),
+      new THREE.IcosahedronGeometry(0.85, 0).translate(0.1, 4.4, -0.2),
+    ])!
+    const benchGeom = mergeGeometries([
+      new THREE.BoxGeometry(1.8, 0.09, 0.55).translate(0, 0.46, 0),
+      new THREE.BoxGeometry(1.8, 0.5, 0.08).translate(0, 0.82, -0.26),
+      new THREE.BoxGeometry(0.08, 0.46, 0.5).translate(-0.78, 0.23, 0),
+      new THREE.BoxGeometry(0.08, 0.46, 0.5).translate(0.78, 0.23, 0),
+    ])!
+    const lampGeom = mergeGeometries([
+      new THREE.CylinderGeometry(0.08, 0.13, 4.6, 6).translate(0, 2.3, 0),
+      new THREE.SphereGeometry(0.22, 8, 6).translate(0, 4.7, 0),
+    ])!
+    const treeSpots: { x: number; z: number; s: number }[] = []
+    let fountain: { x: number; z: number } | null = null
+    const benchSpots: { x: number; z: number; r: number }[] = []
+    const lampSpots2: { x: number; z: number }[] = []
+    for (const key of PARK_BLOCKS) {
+      const i = Math.floor(key / N)
+      const j = key % N
+      const bx = blockOrigin(i)
+      const bz = blockOrigin(j)
+      const cx = bx + BLOCK / 2
+      const cz = bz + BLOCK / 2
+      // path cross through the middle of the block
+      const p1 = new THREE.Mesh(new THREE.BoxGeometry(BLOCK - 4, 0.1, 3.2), pathMat)
+      p1.position.set(cx, 0.08, cz)
+      const p2 = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.1, BLOCK - 4), pathMat)
+      p2.position.set(cx, 0.08, cz)
+      this.scene.add(p1, p2)
+      // trees — random inside the block, off the paths
+      const n = 12 + Math.floor(rand() * 6)
+      for (let t = 0; t < n; t++) {
+        const x = bx + 3 + rand() * (BLOCK - 6)
+        const z = bz + 3 + rand() * (BLOCK - 6)
+        if (Math.abs(x - cx) < 2.8 || Math.abs(z - cz) < 2.8) continue
+        treeSpots.push({ x, z, s: 0.85 + rand() * 0.6 })
+      }
+      // benches ring the center clearing
+      for (const [ox, oz, r] of [[-6, -6, Math.PI / 4], [6, -6, -Math.PI / 4], [-6, 6, Math.PI * 0.75], [6, 6, -Math.PI * 0.75]] as const) {
+        benchSpots.push({ x: cx + ox, z: cz + oz, r })
+      }
+      lampSpots2.push({ x: cx - 10, z: cz }, { x: cx + 10, z: cz }, { x: cx, z: cz - 10 }, { x: cx, z: cz + 10 })
+      if (!fountain && rand() < 0.7) fountain = { x: cx, z: cz }
+    }
+    const m4 = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const eu = new THREE.Euler()
+    const v3 = new THREE.Vector3()
+    if (treeSpots.length) {
+      const trunks = new THREE.InstancedMesh(trunkGeom, new THREE.MeshStandardMaterial({ color: 0x4a3a28, roughness: 0.95 }), treeSpots.length)
+      const canopies = new THREE.InstancedMesh(canopyGeom, new THREE.MeshStandardMaterial({ color: 0x1f5230, roughness: 0.9, flatShading: true }), treeSpots.length)
+      treeSpots.forEach((s, k) => {
+        eu.set(0, rand() * Math.PI * 2, 0)
+        q.setFromEuler(eu)
+        m4.compose(v3.set(s.x, 0, s.z), q, new THREE.Vector3(s.s, s.s * (0.9 + rand() * 0.3), s.s))
+        trunks.setMatrixAt(k, m4)
+        canopies.setMatrixAt(k, m4)
+        this.addPropCollider({ minX: s.x - 0.5, maxX: s.x + 0.5, minZ: s.z - 0.5, maxZ: s.z + 0.5 })
+      })
+      trunks.instanceMatrix.needsUpdate = true
+      canopies.instanceMatrix.needsUpdate = true
+      trunks.castShadow = true
+      canopies.castShadow = true
+      this.scene.add(trunks, canopies)
+    }
+    if (benchSpots.length) {
+      const benches = new THREE.InstancedMesh(benchGeom, new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.7, metalness: 0.4 }), benchSpots.length)
+      benchSpots.forEach((s, k) => {
+        eu.set(0, s.r, 0)
+        q.setFromEuler(eu)
+        m4.compose(v3.set(s.x, 0, s.z), q, new THREE.Vector3(1, 1, 1))
+        benches.setMatrixAt(k, m4)
+      })
+      benches.instanceMatrix.needsUpdate = true
+      benches.castShadow = true
+      this.scene.add(benches)
+    }
+    if (lampSpots2.length) {
+      const lamps = new THREE.InstancedMesh(lampGeom, new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.6, metalness: 0.55 }), lampSpots2.length)
+      const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 8, 6).translate(0, 4.7, 0), new THREE.MeshBasicMaterial({ color: 0xffe2b0 }), lampSpots2.length)
+      lampSpots2.forEach((s, k) => {
+        m4.makeTranslation(s.x, 0, s.z)
+        lamps.setMatrixAt(k, m4)
+        heads.setMatrixAt(k, m4)
+        this.addPropCollider({ minX: s.x - 0.25, maxX: s.x + 0.25, minZ: s.z - 0.25, maxZ: s.z + 0.25 })
+      })
+      lamps.instanceMatrix.needsUpdate = true
+      heads.instanceMatrix.needsUpdate = true
+      this.scene.add(lamps, heads)
+    }
+    if (fountain) {
+      const g = new THREE.Group()
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.8, 1, 20), new THREE.MeshStandardMaterial({ color: 0x47525f, roughness: 0.7 }))
+      basin.position.y = 0.5
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 0.14, 20), new THREE.MeshBasicMaterial({ color: 0x38e0ff, transparent: true, opacity: 0.55 }))
+      water.position.y = 1.05
+      const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 3.2, 8), new THREE.MeshBasicMaterial({ color: 0x9ff0ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending }))
+      jet.position.y = 2.7
+      g.add(basin, water, jet)
+      g.position.set(fountain.x, 0, fountain.z)
+      this.scene.add(g)
+      this.addPropCollider({ minX: fountain.x - 3.8, maxX: fountain.x + 3.8, minZ: fountain.z - 3.8, maxZ: fountain.z + 3.8 })
+    }
+  }
+
+  /** Docklands container yards — stacked shipping containers along the port
+      blocks' edges, in muted industrial colors. Colliders included. */
+  private genPortYard(rand: () => number): void {
+    const palette = [0x8a3324, 0x1f5f8b, 0x2e7d6b, 0xa06820, 0x4c5664, 0x6b3a63]
+    const geom = new THREE.BoxGeometry(6.05, 2.59, 2.44)
+    const spots: { x: number; z: number; r: number; stack: number; c: number }[] = []
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        if (districtOf(i, j) !== 'port') continue
+        const bx = blockOrigin(i)
+        const bz = blockOrigin(j)
+        const n = 5 + Math.floor(rand() * 4)
+        for (let k = 0; k < n; k++) {
+          const along = 4 + rand() * (BLOCK - 16)
+          const north = rand() < 0.5
+          const x = north ? bx + along : (rand() < 0.5 ? bx + 2.6 : bx + BLOCK - 2.6)
+          const z = north ? (rand() < 0.5 ? bz + 2.6 : bz + BLOCK - 2.6) : bz + along
+          const r = north ? 0 : Math.PI / 2
+          spots.push({ x, z, r, stack: rand() < 0.4 ? 2 : 1, c: Math.floor(rand() * palette.length) })
+        }
+      }
+    }
+    if (!spots.length) return
+    const total = spots.reduce((a, s) => a + s.stack, 0)
+    const mesh = new THREE.InstancedMesh(geom, new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.25 }), total)
+    const m4 = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const eu = new THREE.Euler()
+    const v3 = new THREE.Vector3()
+    const col = new THREE.Color()
+    let k = 0
+    for (const s of spots) {
+      for (let lvl = 0; lvl < s.stack; lvl++) {
+        eu.set(0, s.r, 0)
+        q.setFromEuler(eu)
+        m4.compose(v3.set(s.x, 1.3 + lvl * 2.59, s.z), q, new THREE.Vector3(1, 1, 1))
+        mesh.setMatrixAt(k, m4)
+        mesh.setColorAt(k, col.setHex(palette[s.c]))
+        k++
+      }
+      const hw = s.r === 0 ? { x: 3.1, z: 1.3 } : { x: 1.3, z: 3.1 }
+      this.addPropCollider({ minX: s.x - hw.x, maxX: s.x + hw.x, minZ: s.z - hw.z, maxZ: s.z + hw.z })
+    }
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    mesh.castShadow = true
+    this.scene.add(mesh)
   }
 
   private genStreetFoliage(): void {
@@ -6064,7 +6237,7 @@ export class GameEngine {
       // they still glow through at the lower intensity.
       cityEm: day ? 0.1 : 0.3,
       skyEm: day ? 0.12 : 0.55,
-      headSpot: day ? 0 : 420,
+      headSpot: day ? 0 : 250,
       winColor: day ? 0x46566e : 0xffffff,
       lens: day ? 0x9aa6ad : 0xffe2b0,
       glow: day ? 0 : 0.35,
@@ -9850,7 +10023,16 @@ export class GameEngine {
     for (let i = 0; i < N; i++) {
       for (let j = 0; j < N; j++) {
         // skip the cells roads already painted: blocks sit between roads
-        ctx.fillStyle = i === GARAGE_I && j === GARAGE_J ? '#1d3328' : '#1a2436'
+        const dk = districtOf(i, j)
+        ctx.fillStyle = i === GARAGE_I && j === GARAGE_J ? '#1d3328'
+          : dk === 'park' ? '#17301e'
+          : dk === 'port' ? '#232d3a'
+          : dk === 'strip' ? '#2a1f38'
+          : dk === 'uptown' ? '#1c2433'
+          : dk === 'beijing' ? '#2c2337'
+          : dk === 'construction' ? '#2b2620'
+          : dk === 'london' ? '#221f26'
+          : '#1a2436'
         ctx.fillRect(toPx(blockOrigin(i)), toPx(blockOrigin(j)), BLOCK * scale, BLOCK * scale)
       }
       const c = toPx(blockOrigin(i) + BLOCK / 2)
@@ -11520,13 +11702,27 @@ function w_safe(target: number, base: number): number {
   return base > 0.001 ? target / base : 1
 }
 
-type District = 'downtown' | 'beijing' | 'construction' | 'london'
+type District = 'downtown' | 'beijing' | 'construction' | 'london' | 'port' | 'strip' | 'park' | 'uptown'
+
+// NIGHTHAWK city plan — a coherent city instead of a uniform grid:
+//   · midtown towers around the garage (center 3×3)
+//   · Neon Strip: the inner ring — dense low-rise, heavy signage, night stalls
+//   · Docklands: south edge — flat industrial blocks + container yards
+//   · Old Town: west — brick terraces · Uptown: north — residential mid-rise
+//   · Night Market: east — lantern avenues (pagoda landmark keeps its plaza)
+//   · construction yard: far NE corner only
+//   · four park blocks give the city real open green space
+const PARK_BLOCKS = new Set([1 * N + 1, 6 * N + 2, 0 * N + 4, 2 * N + 6])
 
 function districtOf(i: number, j: number): District {
   if (Math.abs(i - GARAGE_I) <= 1 && Math.abs(j - GARAGE_J) <= 1) return 'downtown'
-  if (j >= 6) return 'construction'
-  if (i >= 6) return 'beijing'
-  return 'london'
+  if (i >= 7 && j <= 1) return 'construction'
+  if (PARK_BLOCKS.has(i * N + j)) return 'park'
+  if (i >= 7) return 'beijing'
+  if (j <= 1) return 'uptown'
+  if (i <= 2) return 'london'
+  if (j >= 6) return 'port'
+  return 'strip'
 }
 
 /** Seconds allowed to reach a race gate: ~50 km/h average plus a 6 s cushion, never under 10 s. */
