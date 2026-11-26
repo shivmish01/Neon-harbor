@@ -9,6 +9,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { buildNightEnvironment, CinematicGradeShader } from './cinematic'
 import { getSkin, getTheme, ACHIEVEMENTS, DISTRICTS, districtAt, ENGINE_MUL, NITRO_REGEN_MUL, NITRO_DRAIN_MUL, TIRES_MUL, ARMOR_MUL, LAUNCH_MUL, HORN_RANGE, WORLD_ZONES, zoneAt, breakdownById, rollBreakdown, breakdownCost, breakdownMuls, type WorldZone } from './content'
@@ -605,9 +606,15 @@ export class GameEngine {
     this.renderer = renderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.lowPower ? 1.25 : 1.5))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.32
+    this.renderer.toneMappingExposure = 1.9
     // Real-time shadows — the single biggest realism lift in the whole render
     this.renderer.shadowMap.enabled = true
+    // BayDay-style shadow budget: the sun/moon shadow pass is the most expensive
+    // per-frame GPU work in the whole scene. Freeze it and refresh only every
+    // 3rd frame — a moving car's shadow lagging by 33ms is invisible, and this
+    // takes a large bite out of the heat/fan load he reported on laptops.
+    this.renderer.shadowMap.autoUpdate = false
+    this.shadowTick = 0
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1600)
     this.camera.position.set(0, 5, 30)
 
@@ -631,6 +638,11 @@ export class GameEngine {
     this.gradePass = new ShaderPass(CinematicGradeShader)
     if (this.lowPower) this.gradePass.uniforms.uGrain.value = 0.03
     this.composer.addPass(this.gradePass)
+    // CRITICAL: the composer renders into linear HalfFloat targets — without a
+    // final OutputPass nothing ever applies ACES tone mapping or the linear→sRGB
+    // conversion, so the whole frame ships to the screen dark and flat no matter
+    // how much light the themes add. OutputPass owns both.
+    this.composer.addPass(new OutputPass())
 
     const mmCtx = minimap.getContext('2d')
     if (!mmCtx) throw new Error('no 2d context')
@@ -644,7 +656,7 @@ export class GameEngine {
     // Kept well off black so night sidewalks read like BayDay's lit streets —
     // applyMix only ever retunes the sky color/intensity, so this value is the
     // global readability floor for ALL themes.
-    this.ambient = new THREE.HemisphereLight(0x46608c, 0x2c3654, 0.85)
+    this.ambient = new THREE.HemisphereLight(0x5c74a8, 0x3d4763, 1.25)
     this.scene.add(this.ambient)
     this.moon = new THREE.DirectionalLight(0x8fb4ff, 0.55)
     this.moon.position.set(-120, 180, 60)
@@ -1279,8 +1291,54 @@ export class GameEngine {
     // Stash for theme switching: lamps glow at night, go dark by day
     this.scene.userData.lampMats = { lens: lensMat, pool: poolMat, glow: glowMat }
 
+    // Rooftop silhouettes — water towers and AC plant break up the flat skyline
+    const towerSpots: { x: number; y: number; z: number; s: number }[] = []
+    const acSpots: { x: number; y: number; z: number; r: number }[] = []
+    for (const p of placements) {
+      const roll = rand()
+      if (p.h > 12 && roll < 0.1) {
+        towerSpots.push({ x: p.x + (rand() - 0.5) * (p.w - 5), y: p.h, z: p.z + (rand() - 0.5) * (p.d - 5), s: 0.8 + rand() * 0.5 })
+      } else if (roll < 0.24) {
+        acSpots.push({ x: p.x + (rand() - 0.5) * (p.w - 4), y: p.h, z: p.z + (rand() - 0.5) * (p.d - 4), r: Math.floor(rand() * 4) * Math.PI / 2 })
+      }
+    }
+    if (towerSpots.length) {
+      const legGeom = new THREE.CylinderGeometry(0.06, 0.06, 1.7, 5)
+      const towerGeom = mergeGeometries([
+        legGeom.clone().translate(-0.55, 0.85, -0.55),
+        legGeom.clone().translate(0.55, 0.85, -0.55),
+        legGeom.clone().translate(-0.55, 0.85, 0.55),
+        legGeom.clone().translate(0.55, 0.85, 0.55),
+        new THREE.CylinderGeometry(0.95, 0.85, 1.5, 10).translate(0, 2.4, 0),
+        new THREE.ConeGeometry(1.0, 0.6, 10).translate(0, 3.45, 0),
+      ])!
+      const towerMesh = new THREE.InstancedMesh(towerGeom, new THREE.MeshStandardMaterial({ color: 0x3b4048, roughness: 0.85 }), towerSpots.length)
+      towerSpots.forEach((s, i) => {
+        m4.makeScale(s.s, s.s, s.s)
+        m4.setPosition(s.x, s.y, s.z)
+        towerMesh.setMatrixAt(i, m4)
+      })
+      towerMesh.instanceMatrix.needsUpdate = true
+      this.scene.add(towerMesh)
+    }
+    if (acSpots.length) {
+      const acGeom = mergeGeometries([
+        new THREE.BoxGeometry(1.7, 0.9, 1.3).translate(0, 0.45, 0),
+        new THREE.CylinderGeometry(0.38, 0.38, 0.18, 10).translate(0, 0.98, 0),
+      ])!
+      const acMesh = new THREE.InstancedMesh(acGeom, new THREE.MeshStandardMaterial({ color: 0x4a5158, roughness: 0.75, metalness: 0.35 }), acSpots.length)
+      acSpots.forEach((s, i) => {
+        m4.makeRotationY(s.r)
+        m4.setPosition(s.x, s.y, s.z)
+        acMesh.setMatrixAt(i, m4)
+      })
+      acMesh.instanceMatrix.needsUpdate = true
+      this.scene.add(acMesh)
+    }
+
     this.genHarborProps(rand)
     this.genStreetFoliage()
+    this.genStreetFurniture(rand)
     this.genBillboards()
     this.genSkyline()
     this.genSky()
@@ -1841,6 +1899,85 @@ export class GameEngine {
       this.scene.add(crane)
       this.buildings.push({ minX: crane.position.x - 7, maxX: crane.position.x + 7, minZ: crane.position.z - 2, maxZ: crane.position.z + 2 })
     }
+  }
+
+  private genStreetFurniture(rand: () => number): void {
+    // Sidewalk clutter — benches, hydrants, bins. The small lived-in details
+    // that make streets read as a real city rather than empty corridors.
+    type Spot = { x: number; z: number; rot: number }
+    const benches: Spot[] = []
+    const hydrants: Spot[] = []
+    const bins: Spot[] = []
+    const gx = blockOrigin(GARAGE_I) + BLOCK / 2
+    const gz = blockOrigin(GARAGE_J) + BLOCK / 2
+    const nearGarage = (x: number, z: number) => Math.abs(x - gx) < 26 && Math.abs(z - gz) < 26
+    for (let k = 0; k <= N; k++) {
+      const c = -HALF + ROAD / 2 + k * CELL
+      const off = ROAD / 2 + 1.5
+      for (let a = -HALF + 16; a < HALF - 12; a += 22) {
+        // one candidate per segment per corridor, rotated to face the road
+        if (rand() < 0.38) {
+          const x = c - off, z = a + rand() * 8 - 4
+          if (!nearGarage(x, z)) (rand() < 0.5 ? benches : bins).push({ x, z, rot: Math.PI / 2 })
+        }
+        if (rand() < 0.3) {
+          const x = a + rand() * 8 - 4, z = c + off
+          if (!nearGarage(x, z)) (rand() < 0.4 ? hydrants : bins).push({ x, z, rot: rand() * Math.PI })
+        }
+        if (rand() < 0.28) {
+          const x = c + off, z = a + rand() * 8 - 4
+          if (!nearGarage(x, z)) (rand() < 0.55 ? bins : benches).push({ x, z, rot: -Math.PI / 2 })
+        }
+      }
+    }
+    const m4 = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const eu = new THREE.Euler()
+    const v3 = new THREE.Vector3()
+    const one = new THREE.Vector3(1, 1, 1)
+
+    const addInstanced = (
+      geom: THREE.BufferGeometry, mat: THREE.Material, spots: Spot[], collide: number,
+    ) => {
+      if (!spots.length) return
+      const mesh = new THREE.InstancedMesh(geom, mat, spots.length)
+      spots.forEach((s, i) => {
+        eu.set(0, s.rot, 0)
+        q.setFromEuler(eu)
+        m4.compose(v3.set(s.x, 0, s.z), q, one)
+        mesh.setMatrixAt(i, m4)
+        if (collide > 0) {
+          this.addPropCollider({ minX: s.x - collide, maxX: s.x + collide, minZ: s.z - collide, maxZ: s.z + collide })
+        }
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.castShadow = true
+      this.scene.add(mesh)
+    }
+
+    // Bench — seat + back + two leg frames, one merged geometry
+    const benchGeom = mergeGeometries([
+      new THREE.BoxGeometry(1.8, 0.09, 0.55).translate(0, 0.46, 0),
+      new THREE.BoxGeometry(1.8, 0.5, 0.08).translate(0, 0.82, -0.26),
+      new THREE.BoxGeometry(0.08, 0.46, 0.5).translate(-0.78, 0.23, 0),
+      new THREE.BoxGeometry(0.08, 0.46, 0.5).translate(0.78, 0.23, 0),
+    ])!
+    addInstanced(benchGeom, new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.7, metalness: 0.4 }), benches, 0.8)
+
+    // Hydrant — body + dome cap + side caps
+    const hydrantGeom = mergeGeometries([
+      new THREE.CylinderGeometry(0.13, 0.16, 0.52, 8).translate(0, 0.26, 0),
+      new THREE.SphereGeometry(0.15, 8, 6).translate(0, 0.56, 0),
+      new THREE.CylinderGeometry(0.05, 0.05, 0.4, 6).rotateZ(Math.PI / 2).translate(0, 0.34, 0),
+    ])!
+    addInstanced(hydrantGeom, new THREE.MeshStandardMaterial({ color: 0x9c3226, roughness: 0.55, metalness: 0.3 }), hydrants, 0.28)
+
+    // Trash bin — body + rim
+    const binGeom = mergeGeometries([
+      new THREE.CylinderGeometry(0.26, 0.22, 0.72, 10).translate(0, 0.36, 0),
+      new THREE.CylinderGeometry(0.29, 0.29, 0.07, 10).translate(0, 0.75, 0),
+    ])!
+    addInstanced(binGeom, new THREE.MeshStandardMaterial({ color: 0x2e4438, roughness: 0.8, metalness: 0.2 }), bins, 0.32)
   }
 
   private genStreetFoliage(): void {
@@ -4451,6 +4588,28 @@ export class GameEngine {
     geom.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     const stars = new THREE.Points(geom, new THREE.PointsMaterial({ color: 0xcfe0ff, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.8 }))
     this.scene.add(stars)
+
+    // Horizon city-glow — warm band hugging the skyline all around the map so
+    // the world never ends in a flat dark void (the distant-city-alive cue).
+    const hc = document.createElement('canvas')
+    hc.width = 4
+    hc.height = 128
+    const hctx = hc.getContext('2d')!
+    const grad = hctx.createLinearGradient(0, 128, 0, 0)
+    grad.addColorStop(0, 'rgba(255,150,85,0.5)')
+    grad.addColorStop(0.3, 'rgba(170,95,130,0.22)')
+    grad.addColorStop(0.75, 'rgba(20,25,50,0)')
+    hctx.fillStyle = grad
+    hctx.fillRect(0, 0, 4, 128)
+    const horizon = new THREE.Mesh(
+      new THREE.CylinderGeometry(760, 760, 190, 48, 1, true),
+      new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(hc), transparent: true, side: THREE.BackSide,
+        fog: false, depthWrite: false, blending: THREE.AdditiveBlending,
+      }),
+    )
+    horizon.position.y = 42
+    this.scene.add(horizon)
   }
 
   private genPuddles(): void {
@@ -5903,7 +6062,7 @@ export class GameEngine {
       // was washing every building back to beige at night, hiding the slate
       // district tints. Window pixels are the brightest in the texture, so
       // they still glow through at the lower intensity.
-      cityEm: day ? 0.1 : 0.24,
+      cityEm: day ? 0.1 : 0.3,
       skyEm: day ? 0.12 : 0.55,
       headSpot: day ? 0 : 420,
       winColor: day ? 0x46566e : 0xffffff,
@@ -6181,6 +6340,7 @@ export class GameEngine {
   // (pause menus, overlays) the frozen scene only needs ~5fps to stay alive.
   private frameCapFps = 60
   private lastRenderT = 0
+  private shadowTick = 0
   private loop = (): void => {
     if (this.disposed) return
     this.raf = requestAnimationFrame(this.loop)
@@ -6228,6 +6388,8 @@ export class GameEngine {
       }
     }
     this.gradePass.uniforms.uTime.value = performance.now() / 1000
+    // BayDay-style shadow budget: shadow map re-renders every 3rd frame only
+    if ((this.shadowTick++ % 3) === 0 || this.paused) this.renderer.shadowMap.needsUpdate = true
     this.composer.render()
   }
 
