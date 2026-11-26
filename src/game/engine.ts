@@ -2601,10 +2601,156 @@ export class GameEngine {
       put(bandP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
       void buckets
     }
+    // ---- Metropolis massing kit (NIGHTHAWK home city) -----------------------
+    // District-aware procedural architecture: glass curtain towers downtown,
+    // neon-rooflined Strip low-rise, dockyard warehouses, brick terraces,
+    // night-market blocks and balconied Uptown mid-rise. Real floor slabs and
+    // window-grid facades replace the shared toy box kit for the home zone.
+    if (arch.buildingStyle === 'metropolis') {
+      type Part = { x: number; y: number; z: number; sx: number; sy: number; sz: number; r: number; c?: number }
+      const glassP: Part[] = []
+      const concP: Part[] = []
+      const brickP: Part[] = []
+      const darkP: Part[] = []
+      const trimP: Part[] = []
+      const roofP: Part[] = []
+      const bandP: Part[] = []  // lit window / floor bands
+      const neonP: Part[] = []  // neon roofline strips
+      const sfP: Part[] = []    // street-level storefront light band
+      const srand = seededRand(4177 + (arch.winOffset ?? 0))
+      const mass = arch.mass ?? 1
+      const NEON = [0x22d3ee, 0xff2d95, 0xa3e635, 0xffb46b, 0x8b5cf6, 0x35f0ff]
+      const laneCs = [3, 4, 5, 6].map((l) => -HALF + ROAD / 2 + l * CELL)
+      for (const p of placements) {
+        const hv = hOf(p)
+        const h = Math.max(3.5, p.h * hv)
+        const rot90 = p.rot % 2 === 1
+        const bw = (rot90 ? p.d : p.w) * mass
+        const bd = (rot90 ? p.w : p.d) * mass
+        const rot = p.rot * Math.PI * 0.5
+        const { x, z } = p
+        const warm = srand() > zone.litWarm
+        const winCol = warm ? 0xffd9a0 : 0xa8d8ff
+        // avenue-facing side (storefront / door face)
+        let bestD = 1e9, ddx = 0, ddz = 0
+        for (const lc of laneCs) {
+          const dx = Math.abs(x - lc), dz = Math.abs(z - lc)
+          if (dz < bestD) { bestD = dz; ddx = 0; ddz = 1 }
+          if (dx < bestD) { bestD = dx; ddx = 1; ddz = 0 }
+        }
+        const signX = ddx !== 0 ? (x < 0 ? -1 : 1) : 0
+        const signZ = ddz !== 0 ? (z < 0 ? -1 : 1) : 0
+        const faceHalf = (ddx !== 0 ? bw : bd) / 2
+        const fx = x + signX * (faceHalf + 0.12)
+        const fz = z + signZ * (faceHalf + 0.12)
+        switch (p.dist) {
+          case 'downtown': {
+            // glass curtain tower: setbacks + lit crown + floor bands + spire
+            glassP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            if (h > 30) {
+              glassP.push({ x, y: h + 2.2, z, sx: bw * 0.8, sy: 4.4, sz: bd * 0.8, r: rot })
+              trimP.push({ x, y: h + 4.55, z, sx: bw * 0.82, sy: 0.5, sz: bd * 0.82, r: rot, c: 0x9fd8ff })
+              glassP.push({ x, y: h + 7.1, z, sx: bw * 0.58, sy: 3.0, sz: bd * 0.58, r: rot })
+            }
+            for (let row = 3.6; row < h - 1; row += 3.9) {
+              bandP.push({ x, y: row, z, sx: bw * 1.012, sy: 0.55, sz: 0.12, r: rot, c: winCol })
+              bandP.push({ x, y: row, z, sx: 0.12, sy: 0.55, sz: bd * 1.012, r: rot, c: winCol })
+            }
+            trimP.push({ x, y: h + 6.5, z, sx: 0.35, sy: 7, sz: 0.35, r: rot, c: 0xbfe4ff })
+            break
+          }
+          case 'strip': {
+            // neon low-rise: masonry body + lit storefront + neon roofline
+            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            sfP.push({ x: fx, y: 1.5, z: fz, sx: ddx !== 0 ? 0.25 : bw * 0.88, sy: 2.6, sz: ddz !== 0 ? 0.25 : bd * 0.88, r: 0, c: 0xfff2cf })
+            neonP.push({ x, y: h + 0.35, z, sx: bw * 0.96, sy: 0.42, sz: bd * 0.96, r: rot, c: NEON[Math.floor(srand() * NEON.length)] })
+            trimP.push({ x, y: h + 0.05, z, sx: bw * 1.02, sy: 0.22, sz: bd * 1.02, r: rot, c: 0x2a2f38 })
+            break
+          }
+          case 'port':
+          case 'construction': {
+            // warehouse shed: plain tall volume, dark door face, parapet
+            darkP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            const dw = Math.min(bw, 10)
+            sfP.push({ x: fx, y: 2.2, z: fz, sx: ddx !== 0 ? 0.3 : dw * 0.55, sy: 4.4, sz: ddz !== 0 ? 0.3 : dw * 0.55, r: 0, c: 0x141821 })
+            trimP.push({ x, y: h + 0.14, z, sx: bw * 1.02, sy: 0.3, sz: bd * 1.02, r: rot, c: 0x3a4149 })
+            break
+          }
+          case 'london': {
+            // brick terrace: mid cornice + hip roof + chimney stacks
+            brickP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            trimP.push({ x, y: h * 0.55, z, sx: bw + 0.3, sy: 0.26, sz: bd + 0.3, r: rot, c: 0xd9d2c2 })
+            trimP.push({ x, y: h + 0.14, z, sx: bw + 0.4, sy: 0.3, sz: bd + 0.4, r: rot, c: 0xcfc8b8 })
+            roofP.push({ x, y: h + 0.85, z, sx: bw * 0.74, sy: 2.0, sz: bd * 0.74, r: rot + Math.PI / 4 })
+            trimP.push({ x: x + bw * 0.28, y: h + 2.1, z: z + bd * 0.28, sx: 0.5, sy: 1.6, sz: 0.5, r: rot, c: 0x8a5a4a })
+            trimP.push({ x: x - bw * 0.28, y: h + 2.1, z: z - bd * 0.28, sx: 0.5, sy: 1.6, sz: 0.5, r: rot, c: 0x8a5a4a })
+            break
+          }
+          case 'beijing': {
+            // night-market block: warm eave band + lit window rows
+            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            neonP.push({ x, y: h + 0.3, z, sx: bw * 1.01, sy: 0.5, sz: bd * 1.01, r: rot, c: 0xefb63c })
+            for (let row = 3.4; row < h - 1; row += 4.2) {
+              bandP.push({ x, y: row, z, sx: bw * 1.012, sy: 0.7, sz: 0.12, r: rot, c: 0xffe3a8 })
+              bandP.push({ x, y: row, z, sx: 0.12, sy: 0.7, sz: bd * 1.012, r: rot, c: 0xffe3a8 })
+            }
+            break
+          }
+          default: {
+            // uptown residential: window bands + balcony slabs + parapet
+            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            for (let row = 3; row < h - 1; row += 3.4) {
+              bandP.push({ x, y: row, z, sx: bw * 1.012, sy: 0.8, sz: 0.12, r: rot, c: winCol })
+              bandP.push({ x, y: row, z, sx: 0.12, sy: 0.8, sz: bd * 1.012, r: rot, c: winCol })
+              trimP.push({ x, y: row - 0.8, z, sx: bw * 1.03, sy: 0.16, sz: bd * 1.03, r: rot, c: 0x39404a })
+            }
+            trimP.push({ x, y: h + 0.12, z, sx: bw * 1.02, sy: 0.26, sz: bd * 1.02, r: rot, c: 0x39404a })
+            break
+          }
+        }
+      }
+      const putM = (list: Part[], geo: THREE.BufferGeometry, mat: THREE.Material) => {
+        if (list.length === 0) return
+        const inst = new THREE.InstancedMesh(geo, mat, list.length)
+        inst.castShadow = true
+        inst.receiveShadow = true
+        inst.frustumCulled = false
+        list.forEach((q, i) => {
+          pos.set(q.x, q.y, q.z)
+          scl.set(q.sx, q.sy, q.sz)
+          quat.setFromAxisAngle(yAxis, q.r)
+          m4.compose(pos, quat, scl)
+          inst.setMatrixAt(i, m4)
+          if (q.c !== undefined) inst.setColorAt(i, col.setHex(q.c))
+        })
+        inst.instanceMatrix.needsUpdate = true
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true
+        city.add(inst)
+      }
+      const boxGeo = new THREE.BoxGeometry(1, 1, 1)
+      const roofGeo = new THREE.ConeGeometry(0.72, 1, 4)
+      const mkFacade = (kind: 'panel' | 'concrete' | 'brick', base: number, accent: number, lit: number) => {
+        const m = this.assets.cityMaterial.clone()
+        const t = makeFacadeTexture(kind, base, accent, zone.win, lit, (arch.winOffset ?? 0) + 3)
+        m.map = t
+        m.emissiveMap = t
+        m.emissiveIntensity = 0.5
+        return m
+      }
+      putM(glassP, boxGeo, mkFacade('panel', 0x36455c, 0x9fd8ff, 0.24))
+      putM(concP, boxGeo, mkFacade('concrete', 0x6e7787, 0x2c333e, zone.litWarm))
+      putM(brickP, boxGeo, mkFacade('brick', 0x6e4438, 0xcfc8b8, zone.litWarm))
+      putM(darkP, boxGeo, mkFacade('concrete', 0x3d434d, 0x20242c, zone.litWarm * 0.5))
+      putM(trimP, boxGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.12 }))
+      putM(roofP, roofGeo, new THREE.MeshStandardMaterial({ color: 0x24242e, emissive: 0x15151d, emissiveIntensity: 0.3, roughness: 0.75 }))
+      putM(bandP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
+      putM(neonP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
+      putM(sfP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
+    }
     for (const [model, list] of byModel) {
-      // Shanghai refuses the shared box kit — its own massing is built below,
-      // so the generic city models are skipped entirely for this zone.
-      if (arch.buildingStyle === 'shanghai') break
+      // Shanghai and Metropolis refuse the shared box kit — their own massing
+      // is built above, so the generic city models are skipped for these zones.
+      if (arch.buildingStyle === 'shanghai' || arch.buildingStyle === 'metropolis') break
       const cm = this.assets.city[model]
       if (!cm) continue
       const mkInst = (mat: THREE.MeshStandardMaterial, part: Placement[]) => {
@@ -2689,6 +2835,7 @@ export class GameEngine {
       for (const [model, list] of byModel) {
         const cm = this.assets.city[model]
         if (!cm) continue
+        if (arch.buildingStyle === 'metropolis') continue // kit brings its own street-level detail
         for (const p of list) {
           const rot90 = p.rot % 2 === 1
           const bw = rot90 ? cm.size.z : cm.size.x
