@@ -1,5 +1,5 @@
 // ============================================================
-// NEON HARBOR — rival crews (district takeover)
+// NIGHTHAWK — rival crews (district takeover)
 // Every outer district is run by a crew. Beat its five challenges
 // and the district is yours: it shows in your colours on the map
 // and pays a Home Turf bonus on every contract finished there.

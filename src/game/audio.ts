@@ -1,5 +1,5 @@
 // ============================================================
-// NEON HARBOR — synthesized audio (Web Audio API, no files)
+// NIGHTHAWK — synthesized audio (Web Audio API, no files)
 // SFX: engine hum, rain, sirens, horn, UI blips.
 // MUSIC: procedural synthwave loop (bass/arp/pad/drums + echo).
 // ============================================================

@@ -1,5 +1,5 @@
 // ============================================================
-// NEON HARBOR — interactive "How to Play" guide.
+// NIGHTHAWK — interactive "How to Play" guide.
 // Replaces the old text-wall manual with an AAA-style FTUE:
 // one mechanic per screen, a live animated demo stage, and
 // try-it-yourself steps that listen for the real inputs
@@ -173,7 +173,7 @@ export default function HowToPlay({ isTouch, onClose }: Props) {
   const isLast = step === STEP_TITLES.length - 1
 
   return (
-    <div className="htp-shell" role="dialog" aria-label="How to play Neon Harbor">
+    <div className="htp-shell" role="dialog" aria-label="How to play Nighthawk">
       <div className="htp-card font-game">
         {/* header */}
         <div className="htp-head">
@@ -225,7 +225,7 @@ export default function HowToPlay({ isTouch, onClose }: Props) {
               <>
                 <div className="htp-lead">Take jobs. Earn cash. Unlock the city.</div>
                 <div className="htp-sub">
-                  Neon Harbor is a night of <b>courier runs, taxi fares and street races</b> — level up to open the gated districts, and out-drive the Patrol when the ★ heat lights up.
+                  Nighthawk is a night of <b>courier runs, taxi fares and street races</b> — level up to open the gated districts, and out-drive the Patrol when the ★ heat lights up.
                 </div>
               </>
             )}

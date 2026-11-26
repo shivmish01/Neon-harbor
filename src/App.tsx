@@ -1,5 +1,5 @@
 // ============================================================
-// NEON HARBOR — React shell: boot screen, main menu (over the
+// NIGHTHAWK — React shell: boot screen, main menu (over the
 // live 3D city), HUD with police instructions, shop, vplay.gg
 // integration (VCoins, entitlements, cloud save, milestones).
 // ============================================================
@@ -859,7 +859,7 @@ export default function App() {
         engineRef.current?.applyLoadout()
         pushToast('Save imported — welcome back to the harbor!', 'good')
       } catch {
-        pushToast('That file is not a valid NEON HARBOR save', 'warn')
+        pushToast('That file is not a valid NIGHTHAWK save', 'warn')
       }
     }
     reader.readAsText(file)
@@ -2021,7 +2021,7 @@ export default function App() {
           {onboardStep === 0 && (
             <div className="onboard-card">
               <div className="text-[11px] tracking-[0.35em] text-cyan-300 font-bold">WELCOME TO</div>
-              <div className="text-3xl font-black text-white tracking-wide mt-1">NEON HARBOR</div>
+              <div className="text-3xl font-black text-white tracking-wide mt-1">NIGHTHAWK</div>
               <div className="text-slate-300 text-sm mt-2 leading-relaxed">
                 One city. One night. Your legend.<br />Drive, earn, unlock — and don't stop when the patrol shows up.
               </div>

@@ -1,5 +1,5 @@
 // ============================================================
-// NEON HARBOR — content catalog
+// NIGHTHAWK — content catalog
 // Skins (car paints), environment themes, economy constants.
 // Premium = locked; unlocked with VCoins on vplay.gg (prices are
 // owned by vplay.gg and arrive via the SDK) or earned in-game.
@@ -42,7 +42,7 @@ export const HARBOR_PASS_ID = 'pass.harbor'
 export const HARBOR_PASS_ITEMS = ['ghost', 'royal', 'solar', 'oni', 'acid', 'sakura']
 export const AURORA_REQUIREMENT = 'Earn all 15 achievements and reach level 10'
 export const GAME_VERSION = 'v1.6.0'
-export const GAME_TITLE = 'NEON HARBOR'
+export const GAME_TITLE = 'NIGHTHAWK'
 
 // ============================================================
 // WORLD CIRCUIT (v2) — one endless run through real cities
@@ -147,7 +147,7 @@ export interface WorldArch {
 }
 
 export const WORLD_ZONES: WorldZone[] = [
-  { id: 'harbor',  name: 'Harbor',  tag: 'Home port — neon skies, salt air',                landmark: 'The Lighthouse',  unlockLevel: 1, facade: '#2a3442', litWarm: 0.75, trim: 0x22d3ee, mood: [0.5, 0.6, 0.95],   win: ['#ffd9a0', '#bfe0ff'], sign: ['NEON HARBOR', 'DOCK 7', 'WELCOME'], road: '#38424f',
+  { id: 'harbor',  name: 'Harbor',  tag: 'Home port — neon skies, salt air',                landmark: 'The Lighthouse',  unlockLevel: 1, facade: '#2a3442', litWarm: 0.75, trim: 0x22d3ee, mood: [0.5, 0.6, 0.95],   win: ['#ffd9a0', '#bfe0ff'], sign: ['NIGHTHAWK', 'DOCK 7', 'WELCOME'], road: '#38424f',
     arch: { roof: 'tank', cap: 0x11141f, capGlow: 0, tankChance: 0.3, mass: 0.78, flyover: { lane: 4, a0: -180, a1: 180, h: 8, rail: false }, neonDensity: 1, neonPalette: [0x22d3ee, 0xff2d95, 0xa3e635, 0xf97316, 0xfde047], winOffset: 0, people: ['#2a9d8f', '#d4a017', '#e76f51', '#4a6fa5'], traffic: ['sedan', 'hatch', 'van', 'sport', 'taxi', 'sedan', 'bus'], trafficColors: { sedan: [0x4f7fb8, 0xb85c7a, 0x5aa88f, 0xc9cdd6, 0x7a6fc9], hatch: [0xe23b3b, 0x2f9fd8, 0xf0a020, 0x4fbf67, 0xa06fd8], van: [0xb8c0cc, 0x6fa35f, 0x4f8fb8], sport: [0xfacc15, 0x22d3ee, 0xff4d6d], taxi: [0xf59e0b], bus: [] }, trafficCount: 22, heightProfile: { base: 1, spread: 0.15, towerChance: 0.2, towerScale: 1.6 }, fog: '#0e1526', fogDensity: 0.006, laneCol: 0x3f4b66, walkCol: 0x1c2334, furniture: 'none', headgear: 'cap', facadeKind: 'concrete', facadeBase: 0x4a5a72, facadeAccent: 0x22d3ee, garment: 'jacket', hour: 'night' } },
   { id: 'london',  name: 'London',  tag: 'Brick terraces, black cabs, the old clock',       landmark: 'Big Ben',         unlockLevel: 2, facade: '#3a2a24', litWarm: 0.95, trim: 0xe0504a, mood: [1.0, 0.42, 0.28], win: ['#ffce8a', '#9fc4ff'], sign: ['MIND THE GAP', 'UNDERGROUND', 'ROYAL MAIL'], road: '#313a48',
     arch: { roof: 'pitched', cap: 0x2f3540, capGlow: 0, neonDensity: 0.35, mass: 0.94, flyover: { lane: 5, a0: -120, a1: 120, h: 7, rail: false }, neonPalette: [0xe0504a, 0xfde047, 0x9fc4ff], winOffset: 11, people: ['#2f3542', '#3b4a63', '#8a93a6', '#14161c'], traffic: ['bus', 'sedan', 'sedan', 'taxi', 'hatch', 'bus', 'sedan'], trafficColors: { sedan: [0x14161c, 0x23262e, 0x2c3038, 0x3a3f4a], hatch: [0x3a3f4a, 0x4a4f5a, 0x565d6a], taxi: [0xf59e0b], bus: [] }, trafficCount: 22, heightProfile: { base: 0.6, spread: 0.12, towerChance: 0.05, towerScale: 1.8 }, fog: '#1a1418', fogDensity: 0.0074, laneCol: 0x59533f, walkCol: 0x241f1b, furniture: 'phonebox', headgear: 'bowler', facadeKind: 'brick', facadeBase: 0x8a3428, facadeAccent: 0xdfe0e8, garment: 'overcoat', hour: 'dusk' } },

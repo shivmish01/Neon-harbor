@@ -13,7 +13,7 @@ function showFatal(msg: string): void {
       'font:14px/1.7 monospace;padding:28px;overflow:auto;white-space:pre-wrap;'
     document.body.appendChild(el)
   }
-  el.textContent = 'NEON HARBOR hit a problem:\n\n' + msg + '\n\nPlease copy this message and send it back.'
+  el.textContent = 'NIGHTHAWK hit a problem:\n\n' + msg + '\n\nPlease copy this message and send it back.'
 }
 window.addEventListener('error', (e) => showFatal(`${e.message}\n${(e.filename ?? '').split('/').pop()}:${e.lineno ?? ''}`))
 window.addEventListener('unhandledrejection', (e) => showFatal(String(e.reason)))

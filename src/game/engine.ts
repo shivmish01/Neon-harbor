@@ -1,5 +1,5 @@
 // ============================================================
-// NEON HARBOR — 3D game engine (Three.js)
+// NIGHTHAWK — 3D game engine (Three.js)
 // Procedural neon port city with bloom post-processing,
 // ambient traffic, missions, Harbor Patrol heat system.
 // ============================================================
@@ -1468,7 +1468,7 @@ export class GameEngine {
       g.textAlign = 'center'
       g.shadowColor = '#22d3ee'; g.shadowBlur = 14
       g.fillStyle = '#67e8f9'
-      g.fillText('NEON HARBOR', 256, 88)
+      g.fillText('NIGHTHAWK', 256, 88)
       const t = new THREE.CanvasTexture(c)
       t.anisotropy = 8
       return t
@@ -7721,7 +7721,7 @@ export class GameEngine {
       this.synth.missionDone()
       this.grantCash(150)
       if (save.achievements.filter((x) => ACHIEVEMENTS.some((y) => y.id === x)).length === ACHIEVEMENTS.length) {
-        this.hooks.onToast('👑 ALL TROPHIES — you are the legend of Neon Harbor!', 'good')
+        this.hooks.onToast('👑 ALL TROPHIES — you are the legend of Nighthawk!', 'good')
       }
     }
   }
@@ -9367,8 +9367,8 @@ export class GameEngine {
         if (this.tutLastIdx === -1) {
           this.hooks.onToast(
             this.uiTouch
-              ? 'Welcome to Neon Harbor — the FIRST NIGHT guide rides on the right, under the map'
-              : 'Welcome to Neon Harbor — follow the FIRST NIGHT card up top',
+              ? 'Welcome to Nighthawk — the FIRST NIGHT guide rides on the right, under the map'
+              : 'Welcome to Nighthawk — follow the FIRST NIGHT card up top',
             'info',
           )
         } else if (idx !== this.tutLastIdx) {
@@ -10062,7 +10062,7 @@ export class GameEngine {
     ctx.textAlign = 'left'
     ctx.fillText('\u2191 N', S * 0.045, S * 0.062)
     ctx.textAlign = 'center'
-    ctx.fillText('NEON HARBOR \u2014 CITY MAP', S / 2, S * 0.965)
+    ctx.fillText('NIGHTHAWK \u2014 CITY MAP', S / 2, S * 0.965)
     ctx.font = fs(0.018)
     ctx.fillStyle = '#7c8aa0'
     ctx.fillText('YOU \u25cf   JOBS \u25a0   MISSION \u25cf   SHARDS \u00b7   CRATES \u00b7   LANDMARKS \u25c6   PATROL \u25cf', S / 2, S * 0.985)
