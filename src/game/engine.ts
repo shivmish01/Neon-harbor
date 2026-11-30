@@ -1916,6 +1916,9 @@ export class GameEngine {
     const benches: Spot[] = []
     const hydrants: Spot[] = []
     const bins: Spot[] = []
+    const busStops: Spot[] = []
+    const kiosks: Spot[] = []
+    const planters: Spot[] = []
     const gx = blockOrigin(GARAGE_I) + BLOCK / 2
     const gz = blockOrigin(GARAGE_J) + BLOCK / 2
     const nearGarage = (x: number, z: number) => Math.abs(x - gx) < 26 && Math.abs(z - gz) < 26
@@ -1936,12 +1939,26 @@ export class GameEngine {
           const x = c + off, z = a + rand() * 8 - 4
           if (!nearGarage(x, z)) (rand() < 0.55 ? bins : benches).push({ x, z, rot: -Math.PI / 2 })
         }
+        // bigger street life: bus stops, news kiosks, planters — sparse
+        if (rand() < 0.1) {
+          const x = c - off, z = a + 9
+          if (!nearGarage(x, z)) busStops.push({ x, z, rot: Math.PI / 2 })
+        }
+        if (rand() < 0.08) {
+          const x = a + 9, z = c + off
+          if (!nearGarage(x, z)) kiosks.push({ x, z, rot: Math.PI })
+        }
+        if (rand() < 0.16) {
+          const x = c + off, z = a - 9
+          if (!nearGarage(x, z)) planters.push({ x, z, rot: rand() * Math.PI })
+        }
       }
     }
     const m4 = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const eu = new THREE.Euler()
     const v3 = new THREE.Vector3()
+    const sv = new THREE.Vector3()
     const one = new THREE.Vector3(1, 1, 1)
 
     const addInstanced = (
@@ -1963,29 +1980,70 @@ export class GameEngine {
       this.scene.add(mesh)
     }
 
-    // Bench — seat + back + two leg frames, one merged geometry
+    // kit-cidade real models first (vertex-colored body + lit glass layer);
+    // the primitive boxes below remain as fallback if a model failed to load.
+    const kitBodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.15 })
+    const kitGlassMat = new THREE.MeshStandardMaterial({ color: 0x0e1826, emissive: 0xbfd9ff, emissiveIntensity: 0.5, roughness: 0.15, metalness: 0.5 })
+    const addKit = (name: string, spots: Spot[], targetW: number, collide: number): boolean => {
+      const km = this.assets.kit?.[name]
+      if (!km || !spots.length) return false
+      const s = targetW / Math.max(km.size.x, km.size.z, 0.01)
+      const body = new THREE.InstancedMesh(km.body, kitBodyMat, spots.length)
+      const gl = km.glass ? new THREE.InstancedMesh(km.glass, kitGlassMat, spots.length) : null
+      spots.forEach((sp, i) => {
+        eu.set(0, sp.rot, 0)
+        q.setFromEuler(eu)
+        m4.compose(v3.set(sp.x, -km.minY * s, sp.z), q, sv.set(s, s, s))
+        body.setMatrixAt(i, m4)
+        gl?.setMatrixAt(i, m4)
+        if (collide > 0) {
+          this.addPropCollider({ minX: sp.x - collide, maxX: sp.x + collide, minZ: sp.z - collide, maxZ: sp.z + collide })
+        }
+      })
+      body.instanceMatrix.needsUpdate = true
+      body.castShadow = true
+      this.scene.add(body)
+      if (gl) {
+        gl.instanceMatrix.needsUpdate = true
+        this.scene.add(gl)
+      }
+      return true
+    }
+
+    // Bench — real park-bench model, primitive frame as fallback
     const benchGeom = mergeGeometries([
       new THREE.BoxGeometry(1.8, 0.09, 0.55).translate(0, 0.46, 0),
       new THREE.BoxGeometry(1.8, 0.5, 0.08).translate(0, 0.82, -0.26),
       new THREE.BoxGeometry(0.08, 0.46, 0.5).translate(-0.78, 0.23, 0),
       new THREE.BoxGeometry(0.08, 0.46, 0.5).translate(0.78, 0.23, 0),
     ])!
-    addInstanced(benchGeom, new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.7, metalness: 0.4 }), benches, 0.8)
+    if (!addKit('bench', benches, 1.9, 0.8)) {
+      addInstanced(benchGeom, new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.7, metalness: 0.4 }), benches, 0.8)
+    }
 
-    // Hydrant — body + dome cap + side caps
+    // Hydrant — real model, primitive as fallback
     const hydrantGeom = mergeGeometries([
       new THREE.CylinderGeometry(0.13, 0.16, 0.52, 8).translate(0, 0.26, 0),
       new THREE.SphereGeometry(0.15, 8, 6).translate(0, 0.56, 0),
       new THREE.CylinderGeometry(0.05, 0.05, 0.4, 6).rotateZ(Math.PI / 2).translate(0, 0.34, 0),
     ])!
-    addInstanced(hydrantGeom, new THREE.MeshStandardMaterial({ color: 0x9c3226, roughness: 0.55, metalness: 0.3 }), hydrants, 0.28)
+    if (!addKit('hydrant', hydrants, 0.5, 0.28)) {
+      addInstanced(hydrantGeom, new THREE.MeshStandardMaterial({ color: 0x9c3226, roughness: 0.55, metalness: 0.3 }), hydrants, 0.28)
+    }
 
-    // Trash bin — body + rim
+    // Trash bin — real model, primitive as fallback
     const binGeom = mergeGeometries([
       new THREE.CylinderGeometry(0.26, 0.22, 0.72, 10).translate(0, 0.36, 0),
       new THREE.CylinderGeometry(0.29, 0.29, 0.07, 10).translate(0, 0.75, 0),
     ])!
-    addInstanced(binGeom, new THREE.MeshStandardMaterial({ color: 0x2e4438, roughness: 0.8, metalness: 0.2 }), bins, 0.32)
+    if (!addKit('bin', bins, 0.6, 0.32)) {
+      addInstanced(binGeom, new THREE.MeshStandardMaterial({ color: 0x2e4438, roughness: 0.8, metalness: 0.2 }), bins, 0.32)
+    }
+
+    // New street life (kit-cidade): bus stops, news kiosks, planters
+    addKit('bus-stop', busStops, 3.2, 1.2)
+    addKit('kiosk', kiosks, 2.6, 1.1)
+    addKit('planter', planters, 1.3, 0.55)
   }
 
   /** Park blocks — real open green space: paths, tree clusters, benches,
@@ -2621,6 +2679,40 @@ export class GameEngine {
       const mass = arch.mass ?? 1
       const NEON = [0x22d3ee, 0xff2d95, 0xa3e635, 0xffb46b, 0x8b5cf6, 0x35f0ff]
       const laneCs = [3, 4, 5, 6].map((l) => -HALF + ROAD / 2 + l * CELL)
+      // ---- kit-cidade real architecture (CC0) ----------------------------
+      // Real modeled buildings — bay windows, entrances, roofs, shopfronts —
+      // replace the box bodies of every district except downtown (the glass
+      // towers stay procedural). One instanced vertex-colored body + one lit
+      // glass layer per model keeps the whole thing at ~30 draw calls.
+      const kitBodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.14 })
+      const kitGlassMat = new THREE.MeshStandardMaterial({ color: 0x0e1826, emissive: 0xffc07a, emissiveIntensity: 1.0, roughness: 0.14, metalness: 0.5 })
+      const kitQ = new Map<string, THREE.Matrix4[]>()
+      const tryKit = (name: string, x: number, z: number, rot: number, tw: number, td: number, th: number): boolean => {
+        const km = this.assets.kit?.[name]
+        if (!km) return false
+        const sW = (tw * 0.98) / Math.max(km.size.x, 0.01)
+        const sD = (td * 0.98) / Math.max(km.size.z, 0.01)
+        const sH = (th * 1.2) / Math.max(km.size.y, 0.01)
+        const s = Math.max(1.4, Math.min(sW, sD, sH))
+        const q2 = new THREE.Quaternion().setFromAxisAngle(yAxis, rot)
+        const mm = new THREE.Matrix4().compose(new THREE.Vector3(x, -km.minY * s, z), q2, new THREE.Vector3(s, s, s))
+        const list = kitQ.get(name) ?? []
+        list.push(mm)
+        kitQ.set(name, list)
+        return true
+      }
+      const pickKit = (dist: Placement['dist'], h: number, r: () => number): string | null => {
+        const pick = (arr: string[]) => arr[Math.floor(r() * arr.length) % arr.length]
+        switch (dist) {
+          case 'strip': return h >= 9 ? pick(['hotel', 'office', 'bank']) : pick(['market', 'diner', 'corner-shop', 'bank'])
+          case 'port': return pick(['warehouse', 'factory', 'workshop', 'dockyard'])
+          case 'construction': return r() < 0.55 ? pick(['factory', 'workshop', 'warehouse']) : null
+          case 'london': return pick(['terraces', 'terraces', 'townhouse'])
+          case 'beijing': return h >= 12 ? pick(['apartments', 'hotel', 'tower']) : pick(['corner-shop', 'market', 'diner'])
+          case 'uptown': return h >= 14 ? pick(['tower', 'apartments']) : pick(['apartments', 'townhouse'])
+          default: return null // downtown keeps the procedural glass towers
+        }
+      }
       for (const p of placements) {
         const hv = hOf(p)
         const h = Math.max(3.5, p.h * hv)
@@ -2643,6 +2735,11 @@ export class GameEngine {
         const faceHalf = (ddx !== 0 ? bw : bd) / 2
         const fx = x + signX * (faceHalf + 0.12)
         const fz = z + signZ * (faceHalf + 0.12)
+        // Real modeled building from the kit-cidade pack? Then it carries its
+        // own entrances, windows and roofline — skip the procedural box body.
+        const kitName = pickKit(p.dist, h, srand)
+        const kitPlaced = kitName ? tryKit(kitName, x, z, rot, bw, bd, h) : false
+        if (kitPlaced) continue
         switch (p.dist) {
           case 'downtown': {
             // glass curtain tower: setbacks + lit crown + floor bands + spire
@@ -2746,6 +2843,24 @@ export class GameEngine {
       putM(bandP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
       putM(neonP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
       putM(sfP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
+      // Flush the kit-cidade queue: one instanced body + lit-glass layer per model
+      for (const [name, mats] of kitQ) {
+        const km = this.assets.kit[name]
+        const body = new THREE.InstancedMesh(km.body, kitBodyMat, mats.length)
+        mats.forEach((mm, i) => body.setMatrixAt(i, mm))
+        body.instanceMatrix.needsUpdate = true
+        body.castShadow = true
+        body.receiveShadow = true
+        body.frustumCulled = false
+        city.add(body)
+        if (km.glass) {
+          const gl = new THREE.InstancedMesh(km.glass, kitGlassMat, mats.length)
+          mats.forEach((mm, i) => gl.setMatrixAt(i, mm))
+          gl.instanceMatrix.needsUpdate = true
+          gl.frustumCulled = false
+          city.add(gl)
+        }
+      }
     }
     for (const [model, list] of byModel) {
       // Shanghai and Metropolis refuse the shared box kit — their own massing
@@ -3410,7 +3525,11 @@ export class GameEngine {
     blinkInst.instanceMatrix.needsUpdate = true
     city.add(blinkInst)
 
-    // 5) Neon signs — per-city density + palette
+    // 5) Neon signs — per-city density + palette.
+    //    Metropolis (home city) skips these: its kit-cidade buildings have real
+    //    facades, entrances and lit glass — floating flat color slabs glued at
+    //    random heights read as garbage against real architecture.
+    if (arch.buildingStyle !== 'metropolis') {
     const neonGeom = new THREE.BoxGeometry(1, 1, 1)
     const neonMat = new THREE.MeshBasicMaterial({ color: 0xffffff })
     const neonRand = seededRand(777 + arch.winOffset)
@@ -3441,6 +3560,7 @@ export class GameEngine {
     neon.instanceMatrix.needsUpdate = true
     if (neon.instanceColor) neon.instanceColor.needsUpdate = true
     city.add(neon)
+    } // end non-metropolis neon slabs
 
     // 6) Storefront glow bands — per-city tint
     const shopGeom = new THREE.BoxGeometry(1, 1, 1)

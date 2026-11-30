@@ -22,6 +22,18 @@ export interface GameAssets {
   /** animated pedestrian templates (Kenney mini characters, 32 clips each) */
   chars: Record<string, THREE.Object3D>
   charClips: Record<string, THREE.AnimationClip[]>
+  /** kit-cidade CC0 pack: vertex-colored merged geometry + lit-glass layer */
+  kit: Record<string, KitModel>
+}
+
+/** A kit-cidade model baked for the night city: all opaque parts merged into
+    ONE vertex-colored geometry (one draw call), window glass split out into a
+    second geometry so the engine can light it warm/cool. */
+export interface KitModel {
+  body: THREE.BufferGeometry
+  glass: THREE.BufferGeometry | null
+  size: THREE.Vector3
+  minY: number
 }
 
 const CITY_BASE = import.meta.env.BASE_URL + 'models/city/'
@@ -56,6 +68,120 @@ const CHAR_MODELS = [
 const CHAR2_BASE = import.meta.env.BASE_URL + 'models/chars2/'
 const CHAR2_MODELS = ['animated-human', 'man', 'woman-casual']
 export const CHAR_KEYS = CHAR_MODELS
+
+// kit-cidade (CC0, kayquer/kit-cidade-lowpoly) — real architecture + street
+// furniture for the home city. Buildings carry semantic material names
+// (vidro = glass, telhado = roof, grama = grass…) which the night repaint
+// below turns into lit windows / dark roofs / cool masonry.
+const KIT_BASE = import.meta.env.BASE_URL + 'models/kit/'
+const KIT_MODELS = [
+  // buildings
+  'market', 'office', 'hotel', 'diner', 'corner-shop', 'bank', 'mall',
+  'tower', 'apartments', 'terraces', 'townhouse',
+  'warehouse', 'factory', 'workshop', 'dockyard',
+  // street furniture
+  'streetlamp', 'hydrant', 'bin', 'signal', 'bus-stop', 'bench', 'kiosk', 'planter',
+]
+
+/** Night-repaint rule for one kit-cidade flat color, keyed by material name.
+    Returns the RGB to bake into vertex colors (cool, moonlit, slightly muted). */
+function kitNightColor(matName: string, base: THREE.Color): THREE.Color {
+  const c = base.clone()
+  const n = matName.toLowerCase()
+  // roofs go dark slate — flat-color red/green roofs scream "toy" at night
+  if (n.startsWith('telhado')) return new THREE.Color(0x2c313c)
+  // vegetation: deep cool green
+  if (n === 'grama' || n === 'verde' || n === 'verde_escuro' || n === 'folha') return new THREE.Color(0x1e3d2a)
+  if (n === 'terra') return new THREE.Color(0x4a3b2c)
+  // water features
+  if (n.startsWith('agua')) return new THREE.Color(0x16324a)
+  // asphalt / concrete / stone: cool night gray
+  if (n === 'asfalto') return new THREE.Color(0x272c35)
+  if (n.startsWith('concreto')) return c.lerp(new THREE.Color(0x6e7787), 0.55)
+  if (n === 'pedra' || n === 'piso') return c.lerp(new THREE.Color(0x7d8494), 0.45)
+  // walls: keep the hue family, pull toward moonlit cool
+  if (n === 'parede' || n === 'creme') return c.lerp(new THREE.Color(0x9aa2b4), 0.4)
+  if (n === 'madeira' || n === 'madeira_escura' || n === 'marrom') return new THREE.Color(0x4d3a2c)
+  // metals stay dark
+  if (n.startsWith('metal') || n === 'escuro' || n === 'cano') return new THREE.Color(0x333a44)
+  // accent paints (vermelho, amarelo, laranja, dourado…): muted but alive
+  return c.lerp(new THREE.Color(0x8a92a4), 0.25).multiplyScalar(0.85)
+}
+
+/** Bake a kit-cidade GLB scene into a KitModel: merge every opaque mesh into
+    one vertex-colored geometry; collect vidro* (glass) meshes separately. */
+function bakeKitModel(scene: THREE.Object3D): KitModel {
+  scene.updateMatrixWorld(true)
+  const bodyParts: THREE.BufferGeometry[] = []
+  const glassParts: THREE.BufferGeometry[] = []
+  scene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    const src = mesh.geometry
+    // split by group when a mesh carries several materials
+    const groups = src.groups.length ? src.groups : [{ start: 0, count: src.getIndex() ? src.getIndex()!.count : src.getAttribute('position').count, materialIndex: 0 }]
+    for (const g of groups) {
+      const mat = mats[Math.min(g.materialIndex ?? 0, mats.length - 1)] as THREE.MeshStandardMaterial
+      const name = (mat?.name ?? '').toLowerCase()
+      const isGlass = name === 'vidro' || name === 'vidro_escuro'
+      // slice the group into its own geometry
+      let geo = src
+      if (src.groups.length || groups.length > 1) {
+        geo = new THREE.BufferGeometry()
+        const idx = src.getIndex()
+        for (const att of ['position', 'normal'] as const) {
+          const a = src.getAttribute(att)
+          if (a) geo.setAttribute(att, a.clone())
+        }
+        if (idx) {
+          const sub = idx.array.slice(g.start, g.start + g.count)
+          geo.setIndex(new THREE.BufferAttribute(sub, 1))
+        } else {
+          // non-indexed: slice the attribute ranges
+          for (const att of ['position', 'normal'] as const) {
+            const a = src.getAttribute(att)
+            if (!a) continue
+            const item = a.itemSize
+            geo.setAttribute(att, new THREE.BufferAttribute((a.array as Float32Array).slice(g.start * item, (g.start + g.count) * item), item))
+          }
+        }
+      } else {
+        geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', (src.getAttribute('position') as THREE.BufferAttribute).clone())
+        if (src.getAttribute('normal')) geo.setAttribute('normal', (src.getAttribute('normal') as THREE.BufferAttribute).clone())
+        if (src.getIndex()) geo.setIndex((src.getIndex() as THREE.BufferAttribute).clone())
+      }
+      const baked = geo.index ? geo.toNonIndexed() : geo
+      baked.deleteAttribute('uv')
+      baked.deleteAttribute('uv1')
+      baked.applyMatrix4(mesh.matrixWorld)
+      if (!isGlass) {
+        // bake the night-repainted flat color into vertex colors
+        const col = kitNightColor(mat?.name ?? '', mat?.color ?? new THREE.Color(0x808080))
+        const count = baked.getAttribute('position').count
+        const colors = new Float32Array(count * 3)
+        for (let i = 0; i < count; i++) {
+          colors[i * 3] = col.r
+          colors[i * 3 + 1] = col.g
+          colors[i * 3 + 2] = col.b
+        }
+        baked.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+        bodyParts.push(baked)
+      } else {
+        glassParts.push(baked)
+      }
+    }
+  })
+  const body = bodyParts.length ? mergeGeometries(bodyParts, false) : null
+  const glass = glassParts.length ? mergeGeometries(glassParts, false) : null
+  const bb = new THREE.Box3()
+  if (body) { body.computeBoundingBox(); bb.union(body.boundingBox!) }
+  if (glass) { glass.computeBoundingBox(); bb.union(glass.boundingBox!) }
+  const size = new THREE.Vector3()
+  bb.getSize(size)
+  return { body: body ?? new THREE.BoxGeometry(0.01, 0.01, 0.01), glass, size, minY: bb.min.y }
+}
 
 export type CityKind = 'skyscraper' | 'midrise' | 'lowrise' | 'detail'
 
@@ -99,7 +225,7 @@ function mergeSceneGeometry(scene: THREE.Object3D): { geometry: THREE.BufferGeom
 
 export async function loadGameAssets(onProgress: (done: number, total: number) => void): Promise<GameAssets> {
   const loader = new GLTFLoader()
-  const total = CITY_MODELS.length + CAR_MODELS.length + CHAR_MODELS.length + CHAR2_MODELS.length
+  const total = CITY_MODELS.length + CAR_MODELS.length + CHAR_MODELS.length + CHAR2_MODELS.length + KIT_MODELS.length
   let done = 0
   const tick = () => onProgress(++done, total)
 
@@ -136,6 +262,19 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
   const carResults = await Promise.allSettled(CAR_MODELS.map((m) => loadOne(`${CAR_BASE}${m}.glb`)))
   carResults.forEach((r, i) => {
     if (r.status === 'fulfilled') cars[CAR_MODELS[i]] = r.value
+  })
+
+  // kit-cidade pack: baked to vertex-colored merged geometry + a glass layer
+  const kit: Record<string, KitModel> = {}
+  const kitResults = await Promise.allSettled(KIT_MODELS.map((m) => loadOne(`${KIT_BASE}${m}.glb`)))
+  kitResults.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      try {
+        kit[KIT_MODELS[i]] = bakeKitModel(r.value)
+      } catch {
+        /* skip malformed model */
+      }
+    }
   })
 
   // Pedestrian characters: load the full GLTF (skinned + 32 animation clips)
@@ -219,7 +358,7 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
     })
   })
 
-  return { city, cityMaterial, cars, chars, charClips }
+  return { city, cityMaterial, cars, chars, charClips, kit }
 }
 
 /** Deep-clone a skinned character template (bind-safe) with its animation clips. */
