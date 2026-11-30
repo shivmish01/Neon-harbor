@@ -554,15 +554,9 @@ export default function App() {
         goImmersive()
       }
       setScreen('game')
-      // First-run onboarding: once per device, tap-through spotlight tour.
-      // Separate flag from the save file — save format untouched.
-      if (!skipOnboard) {
-        try {
-          if (!window.localStorage.getItem(ONBOARD_KEY)) setOnboardStep(0)
-        } catch {
-          /* private mode — show it anyway */
-        }
-      }
+      // First-run tap-through tour: REMOVED. The in-world First Night guide
+      // (walk to your car, hold W, drift…) teaches by doing — nobody reads
+      // five spotlight cards before their first drive.
     } catch (err) {
       pushToast(`Could not start: ${err instanceof Error ? err.message : String(err)}`, 'warn')
       throw err

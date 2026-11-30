@@ -16,7 +16,7 @@ import { getSkin, getTheme, ACHIEVEMENTS, DISTRICTS, districtAt, ENGINE_MUL, NIT
 import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, districtsOwned } from './crews'
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
 import { Synth } from './audio'
-import { cloneCar, cloneCharacter, CITY_BY_KIND, type GameAssets } from './assets'
+import { cloneCar, cloneCharacter, cloneHero, CITY_BY_KIND, type GameAssets } from './assets'
 
 // ---------- Public types shared with the React UI ----------
 export interface HudMission {
@@ -137,7 +137,7 @@ const CRED_STEPS = [100, 250, 500, 900]
 
 // ---------- First-night onboarding (shown once, skippable with T) ----------
 const TUTORIAL_STEPS: { title: string; hint: string }[] = [
-  { title: 'WALK to your car — press F', hint: "You're on foot — WASD to walk. Your ride is the one with the cyan glow. Press F at the door." },
+  { title: 'WALK to your car — press F', hint: "You're on foot — WASD to run. Your ride is the one with the cyan glow. Press F at the door." },
   { title: 'HOLD W — accelerate', hint: 'WASD or arrow keys drive the car. Get moving!' },
   { title: 'STEER with A / D', hint: 'Tap A or D while moving to turn. Try a corner.' },
   { title: 'HOLD SHIFT — nitro boost', hint: 'Nitro recharges on its own. Use it on straights.' },
@@ -7921,30 +7921,39 @@ export class GameEngine {
   private footVel = new THREE.Vector3()
   private footHinted = false
 
-  /** Build the on-foot player character from the same rig as the crowd. */
+  /** Build the on-foot player character: the hooded rogue hero when his pack
+      loaded (proper adult proportions + 70-clip moveset), else the crowd rig. */
   private ensureFootMesh(): void {
     if (this.footMesh) return
+    const hero = cloneHero(this.assets)
     const keys = Object.keys(this.assets.chars)
-    if (keys.length === 0) return
+    if (!hero && keys.length === 0) return
     const key = keys.includes('animated-human') ? 'animated-human' : keys[0]
-    const { obj, clips } = cloneCharacter(this.assets, key)
+    const { obj, clips } = hero ?? cloneCharacter(this.assets, key)
     const bb = new THREE.Box3().setFromObject(obj)
     const h = bb.max.y - bb.min.y
     const s = h > 0.01 ? 1.78 / h : 1
     obj.scale.setScalar(s)
     obj.position.y = -bb.min.y * s
-    // Night-street look: hoodie tint so the player reads as "you" (kept light
-    // enough to stay visible on dark streets)
-    const tint = new THREE.Color(0x6a8ac0)
-    obj.traverse((o) => {
-      const m = o as THREE.Mesh
-      if (m.isMesh) {
-        const mat = (m.material as THREE.MeshStandardMaterial).clone()
-        if (mat.color) mat.color = mat.color.clone().lerp(tint, 0.35)
-        m.material = mat
-      }
-    })
-    // Protagonist light: a soft cool key so the walker reads at night —
+    // Night-street look: crowd-rig fallback gets a hoodie tint; the hero keeps
+    // his authored palette (the rogue's dark hood already reads NIGHTHAWK)
+    if (!hero) {
+      const tint = new THREE.Color(0x6a8ac0)
+      obj.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (m.isMesh) {
+          const mat = (m.material as THREE.MeshStandardMaterial).clone()
+          if (mat.color) mat.color = mat.color.clone().lerp(tint, 0.35)
+          m.material = mat
+        }
+      })
+    } else {
+      // The rogue pack ships him armed: hide knife, crossbows and throwing
+      // gear — our hero fights unarmed (the punch clips are unarmed too)
+      obj.traverse((o) => {
+        if (/knife|crossbow|throwable/i.test(o.name)) o.visible = false
+      })
+    }
     // BayDay has daylight; our night needs a little help on the hero
     const footKey = new THREE.PointLight(0xbfd4ff, 1.4, 7, 1.6)
     footKey.position.set(0.6, 2.6, -0.8)
@@ -7955,11 +7964,12 @@ export class GameEngine {
     this.footMesh = wrap
     this.footMixer = new THREE.AnimationMixer(obj)
     // Run is the default gait (GTA feel — nobody walks); walk clip covers slow
-    // analog tilt; punch is the melee attack (Kenney 'attack-melee' / Quaternius 'Punch')
-    const moveClip = clips.find((c) => /sprint|^run$/i.test(c.name)) ?? clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
+    // analog tilt; punch is the melee attack (Kenney 'attack-melee' / KayKit
+    // 'Unarmed_Melee_Attack_Punch_A' / Quaternius 'Punch')
+    const moveClip = clips.find((c) => /sprint|^run$|running_a|run_loop|jog/i.test(c.name)) ?? clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
     const walkClip = clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
-    const idleClip = clips.find((c) => /idle|stand/i.test(c.name)) ?? clips[0]
-    const punchClip = clips.find((c) => /attack-melee-right|punch/i.test(c.name)) ?? clips.find((c) => /attack|melee/i.test(c.name))
+    const idleClip = clips.find((c) => /unarmed_idle|^idle$|stand/i.test(c.name)) ?? clips[0]
+    const punchClip = clips.find((c) => /attack-melee-right|punch_a|punch/i.test(c.name)) ?? clips.find((c) => /attack|melee/i.test(c.name))
     if (moveClip) { this.footMove = this.footMixer.clipAction(moveClip); this.footMove.play(); this.footMove.setEffectiveWeight(0) }
     if (walkClip) { this.footWalk = this.footMixer.clipAction(walkClip); this.footWalk.play(); this.footWalk.setEffectiveWeight(0) }
     if (idleClip) { this.footIdle = this.footMixer.clipAction(idleClip); this.footIdle.play(); this.footIdle.setEffectiveWeight(1) }

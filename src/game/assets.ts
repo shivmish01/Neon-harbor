@@ -24,6 +24,9 @@ export interface GameAssets {
   charClips: Record<string, THREE.AnimationClip[]>
   /** kit-cidade CC0 pack: vertex-colored merged geometry + lit-glass layer */
   kit: Record<string, KitModel>
+  /** The protagonist: KayKit hooded rogue (CC0) with a 70-clip moveset —
+      run/walk/idle/unarmed punches. Null if the download failed. */
+  hero: { obj: THREE.Object3D; clips: THREE.AnimationClip[] } | null
 }
 
 /** A kit-cidade model baked for the night city: all opaque parts merged into
@@ -329,6 +332,22 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
       charClips[CHAR2_MODELS[i]] = r.value.clips
     }
   })
+  // The protagonist: hooded rogue with the full KayKit moveset (punches,
+  // kicks, dodges, deaths). Loaded on its own — never joins the crowd roster.
+  let hero: GameAssets['hero'] = null
+  try {
+    const hg = await new Promise<{ scene: THREE.Object3D; clips: THREE.AnimationClip[] }>((resolve, reject) => {
+      loader.load(
+        `${CHAR2_BASE}rogue-hooded.glb`,
+        (gltf) => resolve({ scene: gltf.scene, clips: gltf.animations }),
+        undefined,
+        (err) => reject(err),
+      )
+    })
+    hero = { obj: hg.scene, clips: hg.clips }
+  } catch {
+    /* hero missing — the crowd rig takes over as fallback */
+  }
 
   // One shared night material for the whole city: palette texture doubles as a
   // soft emissive map so windows/details read at night without extra lights.
@@ -361,7 +380,13 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
     })
   })
 
-  return { city, cityMaterial, cars, chars, charClips, kit }
+  return { city, cityMaterial, cars, chars, charClips, kit, hero }
+}
+
+/** Deep-clone the protagonist (bind-safe) with his animation clips. */
+export function cloneHero(assets: GameAssets): { obj: THREE.Object3D; clips: THREE.AnimationClip[] } | null {
+  if (!assets.hero) return null
+  return { obj: SkeletonUtils.clone(assets.hero.obj), clips: assets.hero.clips }
 }
 
 /** Deep-clone a skinned character template (bind-safe) with its animation clips. */
