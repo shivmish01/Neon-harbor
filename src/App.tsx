@@ -1428,6 +1428,7 @@ export default function App() {
               <div className="flex gap-2 pointer-events-auto">
                 {(hud.onFoot || hud.speedKmh < 25) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter car" tap="f" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="👊" aria="Punch" tap="g" small />}
+                {hud.onFoot && <TouchBtn engine={engineRef.current} label="⤴" aria="Jump" hold=" " small />}
                 {(hud.nearGarage || hud.marker) && <TouchBtn engine={engineRef.current} label="E" aria="Accept job" tap="e" small />}
                 {hud.stuck && <TouchBtn engine={engineRef.current} label={<IcoReset />} aria="Reset car" tap="r" small />}
                 <button onClick={() => setOverlay(overlay === 'map' ? null : 'map')} className="touch-btn touch-btn-sm" aria-label="Map"><IcoMap /></button>

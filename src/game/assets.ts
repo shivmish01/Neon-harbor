@@ -24,8 +24,9 @@ export interface GameAssets {
   charClips: Record<string, THREE.AnimationClip[]>
   /** kit-cidade CC0 pack: vertex-colored merged geometry + lit-glass layer */
   kit: Record<string, KitModel>
-  /** The protagonist: KayKit hooded rogue (CC0) with a 70-clip moveset —
-      run/walk/idle/unarmed punches. Null if the download failed. */
+  /** The protagonist: realistic adult character (Quaternius 'Man', CC0) with
+      walk/run/jump/punch/death clips — KayKit's hooded rogue stays as the
+      fallback rig. Null if both downloads failed. */
   hero: { obj: THREE.Object3D; clips: THREE.AnimationClip[] } | null
 }
 
@@ -332,21 +333,27 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
       charClips[CHAR2_MODELS[i]] = r.value.clips
     }
   })
-  // The protagonist: hooded rogue with the full KayKit moveset (punches,
-  // kicks, dodges, deaths). Loaded on its own — never joins the crowd roster.
+  // The protagonist: realistic adult build (Quaternius 'Man' — the same rig
+  // the crowd uses, re-dressed at spawn so he never reads as a passerby) with
+  // a full walk/run/jump/punch/death set. The KayKit hooded rogue stays as
+  // the fallback rig. Loaded on its own — never joins the crowd roster.
   let hero: GameAssets['hero'] = null
-  try {
-    const hg = await new Promise<{ scene: THREE.Object3D; clips: THREE.AnimationClip[] }>((resolve, reject) => {
-      loader.load(
-        `${CHAR2_BASE}rogue-hooded.glb`,
-        (gltf) => resolve({ scene: gltf.scene, clips: gltf.animations }),
-        undefined,
-        (err) => reject(err),
-      )
-    })
-    hero = { obj: hg.scene, clips: hg.clips }
-  } catch {
-    /* hero missing — the crowd rig takes over as fallback */
+  for (const file of ['man.glb', 'rogue-hooded.glb']) {
+    try {
+      const hg = await new Promise<{ scene: THREE.Object3D; clips: THREE.AnimationClip[] }>((resolve, reject) => {
+        loader.load(
+          `${CHAR2_BASE}${file}`,
+          (gltf) => resolve({ scene: gltf.scene, clips: gltf.animations }),
+          undefined,
+          (err) => reject(err),
+        )
+      })
+      hero = { obj: hg.scene, clips: hg.clips }
+      hero.obj.userData.heroKind = file.startsWith('man') ? 'man' : 'rogue'
+      break
+    } catch {
+      /* try the next hero rig — crowd character takes over if all fail */
+    }
   }
 
   // One shared night material for the whole city: palette texture doubles as a
@@ -397,6 +404,41 @@ export function cloneCharacter(
   const template = assets.chars[key] ?? Object.values(assets.chars)[0]
   const clips = assets.charClips[key] ?? Object.values(assets.charClips)[0] ?? []
   return { obj: SkeletonUtils.clone(template), clips }
+}
+
+/** True rendered height of a skinned character, measured from the SKELETON.
+    Box3.setFromObject on a skinned mesh reads the bind pose — for armature-
+    scaled GLBs (Quaternius ×100 rigs) that number is garbage (~82 m), which
+    used to scale real people down to 9 cm. Returns null for rigid props. */
+export function charTrueHeight(obj: THREE.Object3D): { h: number; minY: number } | null {
+  obj.updateMatrixWorld(true)
+  let minY = Infinity
+  let maxY = -Infinity
+  let bones = 0
+  const v = new THREE.Vector3()
+  obj.traverse((o) => {
+    if ((o as THREE.Bone).isBone) {
+      bones++
+      o.getWorldPosition(v)
+      minY = Math.min(minY, v.y)
+      maxY = Math.max(maxY, v.y)
+    }
+  })
+  if (bones < 4 || maxY - minY < 0.01) return null
+  // bone chain stops at ankle + skull joints — pad ~8% for feet and cranium
+  return { h: (maxY - minY) * 1.08, minY }
+}
+
+/** Character sizing that works for every rig in the roster: trust the Box3
+    bind measure when it lands in plausible-person range (Kenney, KayKit),
+    fall back to the skeleton when it doesn't (Quaternius armature rigs). */
+export function charMeasure(obj: THREE.Object3D): { h: number; minY: number } {
+  const bb = new THREE.Box3().setFromObject(obj)
+  const boxH = bb.max.y - bb.min.y
+  if (boxH > 0.5 && boxH < 3) return { h: boxH, minY: bb.min.y }
+  const bone = charTrueHeight(obj)
+  if (bone) return bone
+  return { h: boxH, minY: bb.min.y }
 }
 
 /** Lazily-cached luminance copies of palette textures, shared across all car clones. */

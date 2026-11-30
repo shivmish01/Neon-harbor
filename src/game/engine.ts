@@ -16,7 +16,7 @@ import { getSkin, getTheme, ACHIEVEMENTS, DISTRICTS, districtAt, ENGINE_MUL, NIT
 import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, districtsOwned } from './crews'
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
 import { Synth } from './audio'
-import { cloneCar, cloneCharacter, cloneHero, CITY_BY_KIND, type GameAssets } from './assets'
+import { cloneCar, cloneCharacter, cloneHero, charMeasure, CITY_BY_KIND, type GameAssets } from './assets'
 
 // ---------- Public types shared with the React UI ----------
 export interface HudMission {
@@ -129,8 +129,9 @@ const TOTAL_SHARDS = 24
 
 const MAX_SPEED = 40 // m/s (~144 km/h)
 const BOOST_MULT = 1.55
-const ACCEL = 26
-const BRAKE = 36
+// BayDay-weight arcade handling: launches feel punchy, brakes bite hard
+const ACCEL = 30
+const BRAKE = 46
 const CAR_R = 1.6
 // Street Cred: chain cred thresholds that step the multiplier ×2 → ×5
 const CRED_STEPS = [100, 250, 500, 900]
@@ -505,7 +506,7 @@ export class GameEngine {
   private wasNearGarage = false
   /** Real seconds banked toward the next clock persist (save every ~60s). */
   private clockSaveAccum = 0
-  private camDist = 10
+  private camDist = 8.6 // BayDay-tight chase cam (was 10 — floaty and far)
 
   // Living city
   private peds: {
@@ -3608,8 +3609,8 @@ export class GameEngine {
     for (let i = 0; i < n; i++) {
       const key = charKeys[Math.floor(rand() * charKeys.length)]
       const { obj, clips } = cloneCharacter(this.assets, key)
-      const bb = new THREE.Box3().setFromObject(obj)
-      const h = bb.max.y - bb.min.y
+      const mC = charMeasure(obj) // bone-aware: Quaternius rigs misreport by ×100 in Box3
+      const h = mC.h
       const s = h > 0.01 ? (1.55 + rand() * 0.3) / h : 1
       obj.scale.setScalar(s)
       const skin = new THREE.Color(0xf2c9a0)
@@ -3626,12 +3627,12 @@ export class GameEngine {
         mat.emissive = base.clone().multiplyScalar(0.14)
         m.material = mat
       })
-      obj.position.y = -bb.min.y * s
+      obj.position.y = -mC.minY * s
       // local headgear — one accessory per city so the crowd reads as local:
       // bowler hats (London), conical bamboo hats (Beijing), turbans (Mumbai),
       // caps (Harbor/Tokyo), beanies (New York), berets (Paris)
       const hg = arch.headgear ?? 'none'
-      const headTop = bb.max.y - 0.04
+      const headTop = mC.minY + mC.h - 0.04
       const accMat = (c: number, e = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, emissive: new THREE.Color(c).multiplyScalar(e), emissiveIntensity: e > 0 ? 0.5 : 0 })
       if (hg === 'bowler') {
         const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.2, 0.24, 10), accMat(0x23262e))
@@ -5511,8 +5512,8 @@ export class GameEngine {
     const makeIdler = (px: number, pz: number, rot: number): void => {
       const key = charKeys[Math.floor(rand() * charKeys.length)]
       const { obj, clips } = cloneCharacter(this.assets, key)
-      const bb = new THREE.Box3().setFromObject(obj)
-      const h = bb.max.y - bb.min.y
+      const mC = charMeasure(obj)
+      const h = mC.h
       const s = h > 0.01 ? (1.62 + rand() * 0.28) / h : 1
       obj.scale.setScalar(s)
       const tint = new THREE.Color(tints[Math.floor(rand() * tints.length)])
@@ -5525,7 +5526,7 @@ export class GameEngine {
           m.material = mat
         }
       })
-      obj.position.y = -bb.min.y * s
+      obj.position.y = -mC.minY * s
       const mixer = new THREE.AnimationMixer(obj)
       const idleClip = clips.find((c) => c.name.includes('idle')) ?? clips.find((c) => c.name.includes('stand')) ?? clips[0]
       const action = mixer.clipAction(idleClip)
@@ -5855,8 +5856,8 @@ export class GameEngine {
       const makeBeacher = (px: number, pz: number, rotY: number, lie: boolean): THREE.Group => {
         const key = charKeys[Math.floor(rand() * charKeys.length)]
         const { obj, clips } = cloneCharacter(this.assets, key)
-        const bb = new THREE.Box3().setFromObject(obj)
-        const h = bb.max.y - bb.min.y
+        const mC = charMeasure(obj)
+        const h = mC.h
         const s = h > 0.01 ? (1.6 + rand() * 0.28) / h : 1
         obj.scale.setScalar(s)
         const tint = new THREE.Color(swimTints[Math.floor(rand() * swimTints.length)])
@@ -5869,7 +5870,7 @@ export class GameEngine {
             m.material = mat
           }
         })
-        obj.position.y = -bb.min.y * s
+        obj.position.y = -mC.minY * s
         const mixer = new THREE.AnimationMixer(obj)
         const idleClip = clips.find((c) => /idle|stand/i.test(c.name)) ?? clips[0]
         const action = mixer.clipAction(idleClip)
@@ -7260,15 +7261,17 @@ export class GameEngine {
       const joySteer = this.analogSteer !== null ? this.analogSteer * 0.8 : null
       const aSt = this.padSteer ?? this.swipeSteer ?? joySteer
       const steer = aSt !== null ? -aSt : (left ? 1 : 0) - (right ? 1 : 0)
-      const grip = handbrake ? 1.4 : 7.5 * tiresMul * bd.grip
+      // BayDay-weight grip: the car HOLDS its line in corners — slides are a
+      // handbrake choice, not the default. Old 7.5 read as wet ice.
+      const grip = handbrake ? 1.4 : 9.5 * tiresMul * bd.grip
       // Steering authority normally scales with speed — but a throttle-held
-      // crawl must STILL turn (GTA-style). Without this floor, a car rolling
-      // at 2 km/h on sand ignores the swipe entirely and feels broken.
+      // crawl must STILL turn (GTA-style). Full lock arrives early (/8) so
+      // low-speed cornering feels like an arcade street car, not a boat.
       const speedF = Math.max(
-        THREE.MathUtils.clamp(Math.abs(s) / 10, 0, 1),
+        THREE.MathUtils.clamp(Math.abs(s) / 8, 0, 1),
         gas || braking ? 0.35 : 0
       )
-      const turnRate = steer * 2.1 * tiresMul * bd.steer * speedF * (handbrake ? 1.5 : 1)
+      const turnRate = steer * 2.6 * tiresMul * bd.steer * speedF * (handbrake ? 1.5 : 1)
       this.heading += turnRate * dt * Math.sign(s >= 0 ? 1 : -1)
       const newDir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
       const lat = this.vel.clone().sub(newDir.clone().multiplyScalar(this.vel.dot(newDir)))
@@ -7279,7 +7282,7 @@ export class GameEngine {
       // the beach is a playground, not a trap. 1.2 gives ~70 km/h cruising on
       // sand vs ~130 on asphalt, and lifting the throttle doesn't slam the
       // car to a standstill.
-      const drag = onRoad ? 0.38 : 1.2
+      const drag = onRoad ? 0.55 : 1.2
       this.vel.multiplyScalar(Math.exp(-dt * drag))
       // Beach nudge: sand is a playground, never a trap — but a one-line toast
       // (rate-limited, notification column, zero overlay) points the player
@@ -7917,12 +7920,17 @@ export class GameEngine {
   private footWalk: THREE.AnimationAction | null = null
   private footIdle: THREE.AnimationAction | null = null
   private footPunch: THREE.AnimationAction | null = null
+  private footJump: THREE.AnimationAction | null = null
   private punchCd = 0
   private footVel = new THREE.Vector3()
+  private footVy = 0
+  private footGrounded = true
+  private jumpHeld = false
   private footHinted = false
 
-  /** Build the on-foot player character: the hooded rogue hero when his pack
-      loaded (proper adult proportions + 70-clip moveset), else the crowd rig. */
+  /** Build the on-foot player character: a realistic adult hero (Quaternius
+      'Man' rig — proper grown-up proportions) when his pack loaded, the
+      KayKit rogue as fallback, else the crowd rig. */
   private ensureFootMesh(): void {
     if (this.footMesh) return
     const hero = cloneHero(this.assets)
@@ -7930,13 +7938,19 @@ export class GameEngine {
     if (!hero && keys.length === 0) return
     const key = keys.includes('animated-human') ? 'animated-human' : keys[0]
     const { obj, clips } = hero ?? cloneCharacter(this.assets, key)
-    const bb = new THREE.Box3().setFromObject(obj)
-    const h = bb.max.y - bb.min.y
+    const heroKind = (hero?.obj.userData.heroKind as string | undefined) ?? null
+    // Skeleton-aware sizing — a Quaternius rig measures ~82 m by Box3 (bind
+    // pose × armature scale) and would render 9 cm tall. charMeasure() reads
+    // the bones for those rigs, Box3 for the rest.
+    const m0 = charMeasure(obj)
+    const h = m0.h
     const s = h > 0.01 ? 1.78 / h : 1
     obj.scale.setScalar(s)
-    obj.position.y = -bb.min.y * s
-    // Night-street look: crowd-rig fallback gets a hoodie tint; the hero keeps
-    // his authored palette (the rogue's dark hood already reads NIGHTHAWK)
+    obj.position.y = -m0.minY * s
+    // Night-street look: crowd-rig fallback gets a hoodie tint; the rogue keeps
+    // his authored palette; the realistic 'Man' shares his model with the
+    // street crowd, so he gets his own night fit — charcoal jacket, slate
+    // shadows, cyan-accented trim. OUR protagonist, not a passerby.
     if (!hero) {
       const tint = new THREE.Color(0x6a8ac0)
       obj.traverse((o) => {
@@ -7947,11 +7961,24 @@ export class GameEngine {
           m.material = mat
         }
       })
-    } else {
+    } else if (heroKind === 'rogue') {
       // The rogue pack ships him armed: hide knife, crossbows and throwing
       // gear — our hero fights unarmed (the punch clips are unarmed too)
       obj.traverse((o) => {
         if (/knife|crossbow|throwable/i.test(o.name)) o.visible = false
+      })
+    } else {
+      obj.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (!m.isMesh) return
+        const mat = (m.material as THREE.MeshStandardMaterial).clone()
+        if (mat.color) {
+          const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b
+          // bright cloth (shirt) → charcoal street jacket; dark parts stay dark
+          if (lum > 0.35) mat.color.lerp(new THREE.Color(0x2c3648), 0.62)
+          else mat.color.lerp(new THREE.Color(0x161c28), 0.35)
+        }
+        m.material = mat
       })
     }
     // BayDay has daylight; our night needs a little help on the hero
@@ -7964,12 +7991,15 @@ export class GameEngine {
     this.footMesh = wrap
     this.footMixer = new THREE.AnimationMixer(obj)
     // Run is the default gait (GTA feel — nobody walks); walk clip covers slow
-    // analog tilt; punch is the melee attack (Kenney 'attack-melee' / KayKit
-    // 'Unarmed_Melee_Attack_Punch_A' / Quaternius 'Punch')
-    const moveClip = clips.find((c) => /sprint|^run$|running_a|run_loop|jog/i.test(c.name)) ?? clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
+    // analog tilt; punch is the melee attack; jump is the street hop. Clip names
+    // differ per rig — KayKit ('Running_A', 'Unarmed_Idle', 'Jump_Full_Short'),
+    // Quaternius Man ('Man_Run', 'Man_Idle', 'Man_Jump', 'Man_Punch'), Kenney
+    // ('run', 'attack-melee-right') — every matcher accepts all three.
+    const moveClip = clips.find((c) => /sprint|running_a|run_loop|jog_fwd|run$/i.test(c.name)) ?? clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
     const walkClip = clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
-    const idleClip = clips.find((c) => /unarmed_idle|^idle$|stand/i.test(c.name)) ?? clips[0]
-    const punchClip = clips.find((c) => /attack-melee-right|punch_a|punch/i.test(c.name)) ?? clips.find((c) => /attack|melee/i.test(c.name))
+    const idleClip = clips.find((c) => /unarmed_idle|(^|[|_])idle$/i.test(c.name)) ?? clips.find((c) => /stand/i.test(c.name)) ?? clips[0]
+    const punchClip = clips.find((c) => /attack-melee-right|punch_a|punch/i.test(c.name)) ?? clips.find((c) => /attack|melee|swordslash/i.test(c.name))
+    const jumpClip = clips.find((c) => /(^|[|_])jump$/i.test(c.name)) ?? clips.find((c) => /jump_full_short|jump_start|runningjump/i.test(c.name))
     if (moveClip) { this.footMove = this.footMixer.clipAction(moveClip); this.footMove.play(); this.footMove.setEffectiveWeight(0) }
     if (walkClip) { this.footWalk = this.footMixer.clipAction(walkClip); this.footWalk.play(); this.footWalk.setEffectiveWeight(0) }
     if (idleClip) { this.footIdle = this.footMixer.clipAction(idleClip); this.footIdle.play(); this.footIdle.setEffectiveWeight(1) }
@@ -7977,6 +8007,11 @@ export class GameEngine {
       this.footPunch = this.footMixer.clipAction(punchClip)
       this.footPunch.setLoop(THREE.LoopOnce, 1)
       this.footPunch.clampWhenFinished = false
+    }
+    if (jumpClip) {
+      this.footJump = this.footMixer.clipAction(jumpClip)
+      this.footJump.setLoop(THREE.LoopOnce, 1)
+      this.footJump.clampWhenFinished = true // hold the airborne pose until landing
     }
   }
 
@@ -8002,6 +8037,9 @@ export class GameEngine {
     this.footMesh.rotation.y = this.heading
     this.footMesh.visible = true
     this.footVel.set(0, 0, 0)
+    this.footVy = 0
+    this.footGrounded = true
+    this.footJump?.setEffectiveWeight(0)
     this.onFoot = true
     this.vel.set(0, 0, 0)
     // Parked-car idle: engine off — underglow sinks to a quiet pulse, main
@@ -8015,7 +8053,7 @@ export class GameEngine {
     if (this.footMixer && this.footIdle && this.footMove) { this.footIdle.setEffectiveWeight(1); this.footMove.setEffectiveWeight(0) }
     if (!this.footHinted) {
       this.footHinted = true
-      this.hooks.onToast('On foot — WASD to run, SHIFT to sprint, G to swing. Walk up to any car and press F to take it', 'info')
+      this.hooks.onToast('On foot — WASD to run, SPACE to jump, G to swing. Walk up to any car and press F to take it', 'info')
     }
   }
 
@@ -8168,6 +8206,26 @@ export class GameEngine {
     const speed = (sprint ? 8.4 : 6.4) * (analog ? Math.max(0.35, analogMag) : 1)
     this.footVel.lerp(wish.multiplyScalar(moving ? speed : 0), Math.min(dt * 8, 1))
     mesh.position.addScaledVector(this.footVel, dt)
+    // Jump (SPACE / ⤴ touch button) — a real street hop, GTA/BayDay style.
+    // Edge-triggered so a held key never bunny-hops on its own.
+    const jumpNow = this.keys.has(' ')
+    if (jumpNow && !this.jumpHeld && this.footGrounded) {
+      this.footVy = 7.4
+      this.footGrounded = false
+      if (this.footJump) this.footJump.reset().setEffectiveWeight(1).play()
+      this.synth.jump()
+    }
+    this.jumpHeld = jumpNow
+    if (!this.footGrounded) {
+      this.footVy -= 22 * dt
+      mesh.position.y += this.footVy * dt
+      if (mesh.position.y <= 0) {
+        mesh.position.y = 0
+        this.footVy = 0
+        this.footGrounded = true
+        this.footJump?.setEffectiveWeight(0)
+      }
+    }
     // Face the way we walk
     const sp = this.footVel.length()
     if (sp > 0.4) {
@@ -8213,6 +8271,12 @@ export class GameEngine {
         this.footMove?.setEffectiveWeight(wRun * 0.35)
         this.footWalk?.setEffectiveWeight(wWalk * 0.35)
         this.footIdle?.setEffectiveWeight((1 - wTop) * 0.35)
+      }
+      // Airborne: the jump clip owns the pose, gait fades under it
+      if (!this.footGrounded && this.footJump) {
+        this.footMove?.setEffectiveWeight(wRun * 0.2)
+        this.footWalk?.setEffectiveWeight(wWalk * 0.2)
+        this.footIdle?.setEffectiveWeight((1 - wTop) * 0.2)
       }
     }
     // Keep the world-facing state (minimap dot, GPS, traffic courtesy) on the walker
@@ -8658,8 +8722,8 @@ export class GameEngine {
     if (charKeys.length === 0) return
     const key = charKeys[Math.floor(Math.random() * charKeys.length)]
     const { obj, clips } = cloneCharacter(this.assets, key)
-    const bb = new THREE.Box3().setFromObject(obj)
-    const h = bb.max.y - bb.min.y
+    const mC = charMeasure(obj)
+    const h = mC.h
     const s = h > 0.01 ? (1.62 + Math.random() * 0.26) / h : 1
     obj.scale.setScalar(s)
     const tints = [0x8a94a6, 0xa67c52, 0x6b7c93, 0x9aa5b1, 0x7c6f8a, 0xb08968, 0x5f6e5e]
@@ -8672,7 +8736,7 @@ export class GameEngine {
         m.material = mat
       }
     })
-    obj.position.y = -bb.min.y * s
+    obj.position.y = -mC.minY * s
     const mixer = new THREE.AnimationMixer(obj)
     const idleClip = clips.find((c) => /idle|stand/i.test(c.name)) ?? clips[0]
     const action = mixer.clipAction(idleClip)
@@ -8900,7 +8964,7 @@ export class GameEngine {
   /** Harbor Rides: cycle camera — near chase → far chase → in-car cockpit. */
   cycleCamera(): void {
     this.camMode = ((this.camMode + 1) % 3) as 0 | 1 | 2
-    this.camDist = this.camMode === 1 ? 17 : 10
+    this.camDist = this.camMode === 1 ? 15 : 8.6
     if (this.carModel) this.carModel.visible = this.camMode !== 2
     this.hooks.onToast(this.camMode === 2 ? '🚗 In-car view — GPS on the dash' : this.camMode === 1 ? '📷 Camera: far' : '📷 Camera: near', 'info')
   }
@@ -8963,11 +9027,11 @@ export class GameEngine {
     if (keys.length === 0) return null
     const key = keys[Math.floor(Math.random() * keys.length)]
     const { obj } = cloneCharacter(this.assets, key)
-    const bb = new THREE.Box3().setFromObject(obj)
-    const h = bb.max.y - bb.min.y
+    const mC = charMeasure(obj)
+    const h = mC.h
     const s = h > 0.01 ? (1.6 + Math.random() * 0.25) / h : 1
     obj.scale.setScalar(s)
-    obj.position.y = -bb.min.y * s
+    obj.position.y = -mC.minY * s
     const wrap = new THREE.Group()
     wrap.add(obj)
     wrap.position.set(at.x + 2.5, 0, at.z + 2.5)
@@ -9770,9 +9834,9 @@ export class GameEngine {
       this.camera.updateProjectionMatrix()
       return
     }
-    const target = this.pos.clone().addScaledVector(dir, -this.camDist).add(new THREE.Vector3(0, 4.4 + sp * 0.02, 0))
-    this.camera.position.lerp(target, 1 - Math.exp(-dt * 5))
-    const look = this.pos.clone().addScaledVector(dir, 7).add(new THREE.Vector3(0, 1.3, 0))
+    const target = this.pos.clone().addScaledVector(dir, -this.camDist).add(new THREE.Vector3(0, 3.7 + sp * 0.02, 0))
+    this.camera.position.lerp(target, 1 - Math.exp(-dt * 6.5))
+    const look = this.pos.clone().addScaledVector(dir, 8.5).add(new THREE.Vector3(0, 1.3, 0))
     if (this.shake > 0.01) {
       const s = this.shake
       look.x += (Math.random() - 0.5) * s
@@ -11506,8 +11570,8 @@ export class GameEngine {
       // (shorter, grey hair where the model has a hair material), rest adults.
       const kid = rand() < 0.12
       const senior = !kid && rand() < 0.11
-      const bb = new THREE.Box3().setFromObject(obj)
-      const h = bb.max.y - bb.min.y
+      const mC = charMeasure(obj)
+      const h = mC.h
       const targetH = kid ? 1.12 + rand() * 0.26 : senior ? 1.55 + rand() * 0.15 : 1.58 + rand() * 0.37
       const s = h > 0.01 ? targetH / h : 1
       obj.scale.setScalar(s)
@@ -11544,7 +11608,7 @@ export class GameEngine {
         m.material = mat
       })
       const wrap = new THREE.Group()
-      obj.position.y = -bb.min.y * s
+      obj.position.y = -mC.minY * s
       wrap.add(obj)
       // NOTE: ped shadows are intentionally off — 100+ skinned characters in the
       // shadow pass more than doubles frame cost for a subtle visual gain
