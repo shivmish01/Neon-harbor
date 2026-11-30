@@ -7271,7 +7271,11 @@ export class GameEngine {
         THREE.MathUtils.clamp(Math.abs(s) / 8, 0, 1),
         gas || braking ? 0.35 : 0
       )
-      const turnRate = steer * 2.6 * tiresMul * bd.steer * speedF * (handbrake ? 1.5 : 1)
+      // High-speed falloff: full lock at 140 km/h used to spin the car off a
+      // 14 m road in 0.3 s (audit measured 174° slip). Half authority at top
+      // speed — twitchy in town, planted on straights, like BayDay/GTA.
+      const hiSpeed = 1 - 0.5 * THREE.MathUtils.clamp(Math.abs(s) / MAX_SPEED, 0, 1)
+      const turnRate = steer * 2.6 * tiresMul * bd.steer * speedF * hiSpeed * (handbrake ? 1.5 : 1)
       this.heading += turnRate * dt * Math.sign(s >= 0 ? 1 : -1)
       const newDir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
       const lat = this.vel.clone().sub(newDir.clone().multiplyScalar(this.vel.dot(newDir)))
