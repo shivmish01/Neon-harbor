@@ -8108,6 +8108,18 @@ export class GameEngine {
     } else {
       this.synth.jump() // whiff — a soft whoosh reads better than silence
     }
+    // Fear ripple: everyone within ~14m bolts, hit or miss — the street
+    // reacts to a swung fist the way it reacts to a horn.
+    for (const p of this.peds) {
+      if (p.state !== 0) continue
+      const pdx = p.x - mesh.position.x
+      const pdz = p.z - mesh.position.z
+      if (pdx * pdx + pdz * pdz > 196) continue
+      p.panicT = 3 + Math.random() * 1.5
+      p.pausing = false
+      p.idle?.stop()
+      p.walk.reset().play()
+    }
   }
 
   /** Walk the streets. Called from updateCar while onFoot. */
@@ -11688,6 +11700,15 @@ export class GameEngine {
         if (!p.beach && d2 > 130 * 130) this.streamPedNear(p)
       }
       const carSpeed = this.vel.length()
+      // Sidewalk scatter: a fast car within ~5.5m means it's OFF the road
+      // (sidewalks sit ~8.5m from the lane line) — pedestrians dive for it.
+      if (p.panicT <= 0 && p.state === 0 && carSpeed > 6 && d2 < 30 && this.pos.y < 1.5) {
+        p.panicT = 1.2 + Math.random() * 0.8
+        p.pausing = false
+        p.idle?.stop()
+        p.walk.reset().play()
+        this.speakPanic()
+      }
       const speed = (d2 < 49 && carSpeed > 4 ? 5 : p.baseSpeed) * (p.glanceT > 0 ? 0.35 : 1)
       // Horn panic: dive straight away from the car for a couple of seconds
       if (p.panicT > 0) {
