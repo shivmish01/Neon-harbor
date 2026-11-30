@@ -12,7 +12,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { buildNightEnvironment, CinematicGradeShader } from './cinematic'
-import { getSkin, getTheme, ACHIEVEMENTS, DISTRICTS, districtAt, ENGINE_MUL, NITRO_REGEN_MUL, NITRO_DRAIN_MUL, TIRES_MUL, ARMOR_MUL, LAUNCH_MUL, HORN_RANGE, WORLD_ZONES, zoneAt, breakdownById, rollBreakdown, breakdownCost, breakdownMuls, type WorldZone } from './content'
+import { getSkin, getTheme, feelForSkin, ACHIEVEMENTS, DISTRICTS, districtAt, ENGINE_MUL, NITRO_REGEN_MUL, NITRO_DRAIN_MUL, TIRES_MUL, ARMOR_MUL, LAUNCH_MUL, HORN_RANGE, WORLD_ZONES, zoneAt, breakdownById, rollBreakdown, breakdownCost, breakdownMuls, type WorldZone } from './content'
 import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, districtsOwned } from './crews'
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
 import { Synth } from './audio'
@@ -7205,6 +7205,10 @@ export class GameEngine {
     // the garage fixes it — a busted engine is slower, a busted tire won't
     // grip, a busted brake line won't stop you.
     const bd = breakdownMuls(save.breakdown)
+    // Per-car character (muscle squats and slides, limo barge, race planted) —
+    // multipliers from GTA-style archetypes in content.ts. BayDay ships the
+    // actual GTA:SA handling.cfg; these are derived from those lines.
+    const feel = feelForSkin(getSkin(save.skin))
 
     this.boosting = false
     if (this.bustedCooldown > 0) {
@@ -7240,14 +7244,14 @@ export class GameEngine {
       const gasPower = aGas ? THREE.MathUtils.clamp((aThr - 0.12) / 0.43, 0, 1) : 0
       const gas = up || aGas
       const braking = down || (aThr !== null && aThr < -0.12)
-      if (gas) s += ACCEL * engineMul * dmgMul * bd.accel * (aGas && !up ? gasPower : 1) * mult * dt
-      if (braking) s -= (s > 1 ? BRAKE : ACCEL * engineMul * 0.6) * bd.brake * dt
-      const maxS = MAX_SPEED * engineMul * dmgMul * mult * bd.top
+      if (gas) s += ACCEL * feel.accel * engineMul * dmgMul * bd.accel * (aGas && !up ? gasPower : 1) * mult * dt
+      if (braking) s -= (s > 1 ? BRAKE * feel.brake : ACCEL * feel.accel * engineMul * 0.6) * bd.brake * dt
+      const maxS = MAX_SPEED * feel.top * engineMul * dmgMul * mult * bd.top
       s = THREE.MathUtils.clamp(s, -10, maxS)
       // The car's honest top speed (upgrades included, damage excluded) — the
       // Patrol's speeding check is 85% of THIS, so tuning MAX_SPEED can never
       // turn plain cruising into a chase.
-      this.curTopSpeed = MAX_SPEED * engineMul
+      this.curTopSpeed = MAX_SPEED * feel.top * engineMul
       // Swipe steering is velocity-based (CoD-style): the moment the finger
       // stops moving the steer input bleeds to center in ~0.15s, so the car
       // straightens as soon as the swipe ends — no laggy "drift" feel.
@@ -7263,7 +7267,7 @@ export class GameEngine {
       const steer = aSt !== null ? -aSt : (left ? 1 : 0) - (right ? 1 : 0)
       // BayDay-weight grip: the car HOLDS its line in corners — slides are a
       // handbrake choice, not the default. Old 7.5 read as wet ice.
-      const grip = handbrake ? 1.4 : 9.5 * tiresMul * bd.grip
+      const grip = handbrake ? 1.4 / feel.drift : 9.5 * tiresMul * bd.grip * feel.grip
       // Steering authority normally scales with speed — but a throttle-held
       // crawl must STILL turn (GTA-style). Full lock arrives early (/8) so
       // low-speed cornering feels like an arcade street car, not a boat.
@@ -7275,7 +7279,7 @@ export class GameEngine {
       // 14 m road in 0.3 s (audit measured 174° slip). Half authority at top
       // speed — twitchy in town, planted on straights, like BayDay/GTA.
       const hiSpeed = 1 - 0.5 * THREE.MathUtils.clamp(Math.abs(s) / MAX_SPEED, 0, 1)
-      const turnRate = steer * 2.6 * tiresMul * bd.steer * speedF * hiSpeed * (handbrake ? 1.5 : 1)
+      const turnRate = steer * 2.6 * tiresMul * bd.steer * feel.steer * speedF * hiSpeed * (handbrake ? 1.5 : 1)
       this.heading += turnRate * dt * Math.sign(s >= 0 ? 1 : -1)
       const newDir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
       const lat = this.vel.clone().sub(newDir.clone().multiplyScalar(this.vel.dot(newDir)))
@@ -7978,17 +7982,31 @@ export class GameEngine {
         const mat = (m.material as THREE.MeshStandardMaterial).clone()
         if (mat.color) {
           const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b
-          // bright cloth (shirt) → charcoal street jacket; dark parts stay dark
-          if (lum > 0.35) mat.color.lerp(new THREE.Color(0x2c3648), 0.62)
-          else mat.color.lerp(new THREE.Color(0x161c28), 0.35)
+          // bright cloth (shirt) → deep charcoal street jacket with a faint
+          // cyan neon-trim emissive; dark parts → near-black leather. Strong
+          // lerp: under the key light a half-tint still read "white tee".
+          if (lum > 0.35) {
+            mat.color.lerp(new THREE.Color(0x161d29), 0.84)
+            mat.emissive = new THREE.Color(0x0e3a45)
+            mat.emissiveIntensity = 0.5
+          } else {
+            mat.color.lerp(new THREE.Color(0x0d1119), 0.55)
+          }
+          // Night-polish: a hint of metalness picks up the street neons
+          mat.metalness = Math.min(0.25, (mat.metalness ?? 0) + 0.15)
+          mat.roughness = Math.max(0.55, mat.roughness ?? 1)
         }
         m.material = mat
       })
     }
     // BayDay has daylight; our night needs a little help on the hero
-    const footKey = new THREE.PointLight(0xbfd4ff, 1.4, 7, 1.6)
+    const footKey = new THREE.PointLight(0xbfd4ff, 1.05, 7, 1.6)
     footKey.position.set(0.6, 2.6, -0.8)
     obj.add(footKey)
+    // Cyan rim from behind — separates him from dark asphalt, comic-hero style
+    const footRim = new THREE.PointLight(0x22d3ee, 1.1, 5.5, 1.8)
+    footRim.position.set(-0.7, 1.6, 0.9)
+    obj.add(footRim)
     const wrap = new THREE.Group()
     wrap.add(obj)
     this.scene.add(wrap)
