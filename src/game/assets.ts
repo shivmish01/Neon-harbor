@@ -56,6 +56,9 @@ const CAR_MODELS = [
   // The showroom fleet (CC0, Grab3D Cozy kits): real PBR paint + separate wheels.
   'autobahn', 'trailmark', 'muscle', 'lowrider', 'rally', 'voltdragon',
   'bavaria', 'hauler', 'limo', 'futureliner',
+  // kit-cidade street vehicles (CC0): everyday traffic filler — commuter car,
+  // city bus, box truck, EV hatch — so the roads stop repeating the same sedan.
+  'kc-car', 'kc-bus', 'kc-truck', 'kc-ev',
 ]
 
 const CHAR_BASE = import.meta.env.BASE_URL + 'models/chars/'

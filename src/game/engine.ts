@@ -6251,7 +6251,7 @@ export class GameEngine {
       const style = styles[k % styles.length]
       const palette = arch.trafficColors[style] ?? [0x8d99ae]
       const color = palette[Math.floor(rand() * palette.length)]
-      const g = this.makeTrafficCar(style, color)
+      const g = this.makeTrafficCar(style, color, k)
       const axis: 'x' | 'z' = rand() > 0.5 ? 'x' : 'z'
       const laneIdx = Math.floor(rand() * (N + 1))
       const lane = -HALF + ROAD / 2 + laneIdx * CELL + (rand() > 0.5 ? 2.6 : -2.6)
@@ -6346,23 +6346,41 @@ export class GameEngine {
     return g
   }
 
-  private makeTrafficCar(style: string, color: number): THREE.Group {
-    if (style === 'bus') return this.makeDoubleDecker()
-    if (style === 'tuk') return this.makeTukTuk(color)
-    const modelByStyle: Record<string, string> = {
-      sedan: 'sedan',
-      hatch: 'hatchback-sports',
-      van: 'van',
-      taxi: 'taxi',
-      sport: 'sedan-sports',
+  private makeTrafficCar(style: string, color: number, variant = 0): THREE.Group {
+    if (style === 'bus') {
+      // Home fleet mixes the classic double-decker with a real city bus model
+      if (variant % 2 === 1 && this.assets.cars['kc-bus']) {
+        const bus = cloneCar(this.assets, 'kc-bus', undefined)
+        const bbb = new THREE.Box3().setFromObject(bus)
+        const bl = bbb.max.z - bbb.min.z
+        const bs = bl > 0.01 ? 7.4 / bl : 1
+        bus.scale.setScalar(bs)
+        bus.position.y = -bbb.min.y * bs
+        return bus
+      }
+      return this.makeDoubleDecker()
     }
-    const model = modelByStyle[style] ?? 'sedan'
-    // The taxi/police palettes are baked into their models — don't tint those
-    const g = cloneCar(this.assets, model, style === 'taxi' ? undefined : color)
+    if (style === 'tuk') return this.makeTukTuk(color)
+    // Every style rotates through several real models — no two sedans alike:
+    // Kenney staples + the PBR showroom fleet + kit-cidade street vehicles.
+    const modelsByStyle: Record<string, string[]> = {
+      sedan: ['sedan', 'kc-car', 'bavaria', 'sedan', 'limo', 'kc-car', 'autobahn'],
+      hatch: ['hatchback-sports', 'kc-ev', 'rally', 'kc-ev', 'lowrider'],
+      van: ['van', 'delivery', 'kc-truck', 'kc-truck'],
+      taxi: ['taxi'],
+      sport: ['sedan-sports', 'muscle', 'race', 'voltdragon'],
+    }
+    const modelPool = modelsByStyle[style] ?? ['sedan']
+    const model = modelPool[variant % modelPool.length]
+    // The taxi/police palettes are baked into their models — don't tint those.
+    // kit-cidade trucks/buses keep their baked street colors too (reads as
+    // working traffic); kc-car/kc-ev take the zone tint like any sedan.
+    const baked = model === 'taxi' || model === 'kc-truck'
+    const g = cloneCar(this.assets, model, baked ? undefined : color)
     // Normalize each model to a sensible road length, wheels on the ground
     const bb = new THREE.Box3().setFromObject(g)
     const len = bb.max.z - bb.min.z
-    const target = style === 'van' ? 4.7 : style === 'hatch' ? 3.8 : 4.3
+    const target = model === 'kc-truck' ? 6.0 : model === 'kc-ev' || style === 'hatch' ? 3.8 : style === 'van' ? 4.7 : 4.3
     const s = len > 0.01 ? target / len : 1
     g.scale.setScalar(s)
     g.position.y = -bb.min.y * s
@@ -6690,6 +6708,8 @@ export class GameEngine {
       if (this.onFoot) this.footInteract()
       else this.exitCar()
     }
+    // GTA street rule: G (or 👊 on touch) throws a punch on foot
+    if (k === 'g' && !this.paused && !this.attract && this.onFoot) this.punch()
     if (k === 't' && !this.attract && !this.paused) this.skipTutorial()
     if (['arrowup', 'arrowdown', ' '].includes(k)) e.preventDefault()
   }
@@ -7894,7 +7914,10 @@ export class GameEngine {
   private footMesh: THREE.Group | null = null
   private footMixer: THREE.AnimationMixer | null = null
   private footMove: THREE.AnimationAction | null = null
+  private footWalk: THREE.AnimationAction | null = null
   private footIdle: THREE.AnimationAction | null = null
+  private footPunch: THREE.AnimationAction | null = null
+  private punchCd = 0
   private footVel = new THREE.Vector3()
   private footHinted = false
 
@@ -7931,10 +7954,20 @@ export class GameEngine {
     this.scene.add(wrap)
     this.footMesh = wrap
     this.footMixer = new THREE.AnimationMixer(obj)
-    const moveClip = clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
+    // Run is the default gait (GTA feel — nobody walks); walk clip covers slow
+    // analog tilt; punch is the melee attack (Kenney 'attack-melee' / Quaternius 'Punch')
+    const moveClip = clips.find((c) => /sprint|^run$/i.test(c.name)) ?? clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
+    const walkClip = clips.find((c) => /walk/i.test(c.name)) ?? clips[0]
     const idleClip = clips.find((c) => /idle|stand/i.test(c.name)) ?? clips[0]
+    const punchClip = clips.find((c) => /attack-melee-right|punch/i.test(c.name)) ?? clips.find((c) => /attack|melee/i.test(c.name))
     if (moveClip) { this.footMove = this.footMixer.clipAction(moveClip); this.footMove.play(); this.footMove.setEffectiveWeight(0) }
+    if (walkClip) { this.footWalk = this.footMixer.clipAction(walkClip); this.footWalk.play(); this.footWalk.setEffectiveWeight(0) }
     if (idleClip) { this.footIdle = this.footMixer.clipAction(idleClip); this.footIdle.play(); this.footIdle.setEffectiveWeight(1) }
+    if (punchClip) {
+      this.footPunch = this.footMixer.clipAction(punchClip)
+      this.footPunch.setLoop(THREE.LoopOnce, 1)
+      this.footPunch.clampWhenFinished = false
+    }
   }
 
   /** Bail out of the car and hit the pavement (GTA-style F). */
@@ -7972,7 +8005,7 @@ export class GameEngine {
     if (this.footMixer && this.footIdle && this.footMove) { this.footIdle.setEffectiveWeight(1); this.footMove.setEffectiveWeight(0) }
     if (!this.footHinted) {
       this.footHinted = true
-      this.hooks.onToast('On foot — WASD to walk, SHIFT to sprint. Walk up to any car and press F to take it', 'info')
+      this.hooks.onToast('On foot — WASD to run, SHIFT to sprint, G to swing. Walk up to any car and press F to take it', 'info')
     }
   }
 
@@ -8024,6 +8057,59 @@ export class GameEngine {
     this.hooks.onToast('No car in reach — walk up to a door', 'info')
   }
 
+  /** On-foot melee (G key / 👊 touch button): GTA-style swing. Knocks the
+      nearest pedestrian in reach, and the Patrol doesn't ignore street violence. */
+  punch(): void {
+    if (!this.onFoot || this.attract || this.paused || this.busted || this.photoMode) return
+    if (this.punchCd > 0) return
+    this.punchCd = 0.6
+    const mesh = this.footMesh
+    if (!mesh) return
+    // Swing animation (one shot, overlays the gait)
+    if (this.footPunch) {
+      this.footPunch.reset()
+      this.footPunch.setEffectiveWeight(1)
+      this.footPunch.play()
+    }
+    // Face the camera forward so the swing goes where the player looks
+    const fx = Math.sin(mesh.rotation.y)
+    const fz = Math.cos(mesh.rotation.y)
+    let hit = false
+    for (const p of this.peds) {
+      const dx = p.x - mesh.position.x
+      const dz = p.z - mesh.position.z
+      const d = Math.hypot(dx, dz)
+      if (d > 2.5 || d < 0.01) continue
+      // must be roughly in front of the swing
+      const dot = (dx / d) * fx + (dz / d) * fz
+      if (dot < 0.25) continue
+      // Same knockdown physics as a car hit, tuned for a fist
+      p.state = 1
+      p.ht = 0
+      p.hvx = (dx / d) * 4.2
+      p.hvz = (dz / d) * 4.2
+      p.hvy = 3.6
+      p.hspin = (Math.random() > 0.5 ? 1 : -1) * (3 + Math.random() * 3)
+      p.walk.stop()
+      p.idle?.stop()
+      p.pausing = false
+      p.panicT = 4
+      hit = true
+      break // one victim per swing
+    }
+    if (hit) {
+      this.synth.thud()
+      this.shake = Math.min(this.shake + 0.12, 0.5)
+      this.speakPanic(true)
+      if (this.heatAllowed) {
+        this.heat = Math.min(5, this.heat + 0.5)
+        this.hooks.onToast('Assault in broad lamplight — the Patrol noticed (+½★)', 'warn')
+      }
+    } else {
+      this.synth.jump() // whiff — a soft whoosh reads better than silence
+    }
+  }
+
   /** Walk the streets. Called from updateCar while onFoot. */
   private updateOnFoot(dt: number): void {
     const mesh = this.footMesh
@@ -8054,7 +8140,10 @@ export class GameEngine {
     )
     const moving = wish.lengthSq() > 0.01
     if (moving) wish.normalize()
-    const speed = sprint ? 6.9 : 4.3
+    // RUN by default — GTA-style. SHIFT is a full sprint; on touch, half-tilt
+    // the stick for a walk, full tilt to sprint (stick-to-run).
+    const analogMag = analog ? Math.min(1, Math.hypot(fwd, str)) : 1
+    const speed = (sprint ? 8.4 : 6.4) * (analog ? Math.max(0.35, analogMag) : 1)
     this.footVel.lerp(wish.multiplyScalar(moving ? speed : 0), Math.min(dt * 8, 1))
     mesh.position.addScaledVector(this.footVel, dt)
     // Face the way we walk
@@ -8084,13 +8173,25 @@ export class GameEngine {
     const L = HALF + 36
     mesh.position.x = Math.max(-L, Math.min(L, mesh.position.x))
     mesh.position.z = Math.max(-L, Math.min(L, mesh.position.z))
-    // Animations: idle <-> walk (sprint timeScale)
+    // Animations: idle <-> walk <-> run three-way blend follows real speed;
+    // a punch overlays on top and fades itself out.
+    this.punchCd = Math.max(0, this.punchCd - dt)
     if (this.footMixer) {
       this.tickMixer(this.footMixer, mesh, mesh.position.x, mesh.position.z, dt)
-      const w = Math.min(sp / 4.3, 1)
-      this.footMove?.setEffectiveWeight(w)
-      this.footIdle?.setEffectiveWeight(1 - w)
-      if (this.footMove) this.footMove.timeScale = sprint ? 1.6 : 1.05
+      const wRun = Math.max(0, Math.min((sp - 3.2) / 2.2, 1))
+      const wWalk = Math.min(sp / 2.2, 1) * (1 - wRun)
+      const wTop = Math.max(wWalk, wRun)
+      this.footIdle?.setEffectiveWeight(1 - wTop)
+      this.footWalk?.setEffectiveWeight(wWalk)
+      this.footMove?.setEffectiveWeight(wRun)
+      if (this.footWalk) this.footWalk.timeScale = 0.7 + sp * 0.18
+      if (this.footMove) this.footMove.timeScale = sprint ? 1.25 : 0.95 + sp * 0.05
+      if (this.footPunch?.isRunning()) {
+        // punch overlays the gait — damp the legs a touch so the arm reads
+        this.footMove?.setEffectiveWeight(wRun * 0.35)
+        this.footWalk?.setEffectiveWeight(wWalk * 0.35)
+        this.footIdle?.setEffectiveWeight((1 - wTop) * 0.35)
+      }
     }
     // Keep the world-facing state (minimap dot, GPS, traffic courtesy) on the walker
     this.pos.set(mesh.position.x, 0, mesh.position.z)
