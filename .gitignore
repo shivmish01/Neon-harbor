@@ -7,3 +7,4 @@ node_modules
 # produces stale-hash noise after every build.
 /assets/
 dist/
+assets-src/
