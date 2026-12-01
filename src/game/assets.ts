@@ -484,6 +484,7 @@ function grayscaleMap(src: THREE.Texture): THREE.Texture {
 const BODY_PAINT_RE = /_body_pbr(\.\d+)?$/
 const PANEL_PAINT_RE = /_paint_x(\.\d+)?$/
 const CHROME_RE = /_chrome_x(\.\d+)?$/
+const GLASS_RE = /_(window_)?glass(_x)?(\.\d+)?$/i
 
 /** One material through the night-paint booth. Exported so the garage
     showroom renders cars EXACTLY the way the game paints them. */
@@ -521,6 +522,21 @@ export function nightPaint(m: THREE.Material, tintColor: THREE.Color | null): TH
     c.roughness = 0.14
     c.envMapIntensity = 1.8
     return c
+  }
+  // Window glass: the Grab3D source ships glass as a bright metal — that reads
+  // as milk at night and hides the driver. Real night glass is near-black,
+  // glossy and barely there; reflections come from the env map, not albedo.
+  if (GLASS_RE.test(name)) {
+    return new THREE.MeshPhysicalMaterial({
+      name,
+      color: 0x0d141f,
+      transparent: true,
+      opacity: 0.32,
+      metalness: 0,
+      roughness: 0.06,
+      envMapIntensity: 1.5,
+      depthWrite: false,
+    })
   }
   const c = (m as THREE.MeshStandardMaterial).clone()
   if (tintColor) {

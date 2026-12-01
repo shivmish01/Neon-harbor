@@ -6258,9 +6258,45 @@ export class GameEngine {
       if (m.isMesh) m.castShadow = true
     })
     this.carModel = cm
+    this.ensureDriver()
     // Damage fade works off baseBodyColor — a stolen ride fades from ITS paint
     this.baseBodyColor.setHex(body)
     this.applyDamageLook()
+  }
+
+  // =============== DRIVER IN THE CAR ===============
+  // BayDay shows the driver seated through the glass — an empty cabin reads
+  // unfinished. The hero clone rides sunk to seat depth (the GTA cheat: legs
+  // inside the floor, torso visible through the windows), frozen mid-idle.
+  private driver: THREE.Group | null = null
+  private ensureDriver(): void {
+    if (this.driver) {
+      this.driver.visible = !this.onFoot
+      return
+    }
+    const hero = cloneHero(this.assets)
+    if (!hero) return
+    const { obj, clips } = hero
+    const m0 = charMeasure(obj)
+    const s = m0.h > 0.01 ? 1.78 / m0.h : 1
+    obj.scale.setScalar(s)
+    // freeze a natural frame of the idle clip so he isn't T-posed
+    const idle = clips.find((c) => /(^|[|_])idle(_neutral)?$/i.test(c.name)) ?? clips.find((c) => /idle/i.test(c.name))
+    if (idle) {
+      const mixer = new THREE.AnimationMixer(obj)
+      mixer.clipAction(idle).play()
+      mixer.update(0.45)
+      obj.updateMatrixWorld(true)
+    }
+    const wrap = new THREE.Group()
+    wrap.add(obj)
+    // seated: head top ~1.2 m above ground, hands at wheel height; legs pass
+    // deep into the seat/floor — invisible through the body, correct through glass
+    obj.position.set(0, -1.22 - m0.minY * s, 0)
+    wrap.position.set(-0.3, 0.55, 0.05)
+    this.car.add(wrap)
+    this.driver = wrap
+    wrap.visible = !this.onFoot
   }
 
   // =============== SHARDS / DRONES / TRAFFIC ===============
@@ -8166,6 +8202,7 @@ export class GameEngine {
     this.headL.intensity = 6
     this.headR.intensity = 6
     if (this.footMixer && this.footIdle && this.footMove) { this.footIdle.setEffectiveWeight(1); this.footMove.setEffectiveWeight(0) }
+    if (this.driver) this.driver.visible = false
     if (!this.footHinted) {
       this.footHinted = true
       this.hooks.onToast('On foot — WASD to run, SPACE to jump, G to swing. Walk up to any car and press F to take it', 'info')
@@ -8176,6 +8213,7 @@ export class GameEngine {
   private enterOwnCar(): void {
     this.onFoot = false
     if (this.footMesh) this.footMesh.visible = false
+    if (this.driver) this.driver.visible = true
     // Full underglow + beams return with the driver (night theme mix value)
     this.glowLight.intensity = 2.2
     if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.34
