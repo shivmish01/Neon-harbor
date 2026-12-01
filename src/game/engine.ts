@@ -64,6 +64,8 @@ export interface HudState {
   mission: HudMission | null
   /** map contract beacon in accept range (free-roam only): job + modifier chips */
   marker: { kind: string; mods: string[] } | null
+  /** crew boss in challenge range — press E for a street duel */
+  rival: { name: string; crew: string; color: string; beaten: boolean } | null
   /** Night Shift goal set — null while the First Night guide is still running */
   shift: { done: number; total: number; goals: { label: string; progress: number; target: number; done: boolean }[] } | null
   nearGarage: boolean
@@ -228,6 +230,27 @@ interface TrafficCar {
   /** vice steal: what this car is, so the player can jack it (N) */
   style: string
   color: number
+}
+
+/** A crew boss driving their home district — roll up, press E, street duel. */
+interface Rival {
+  id: string // crew district id
+  name: string // boss name
+  crew: string
+  color: number
+  colorCss: string
+  mesh: THREE.Group
+  tag: THREE.Sprite
+  axis: 'x' | 'z'
+  lane: number
+  dir: 1 | -1
+  speed: number
+  cruise: number
+  heading: number
+  state: 'cruise' | 'race' | 'cooldown'
+  route: THREE.Vector3[]
+  routeIdx: number
+  cooldownUntil: number
 }
 
 type Mission =
@@ -437,6 +460,11 @@ export class GameEngine {
   private shards: Shard[] = []
   private ramps: Ramp[] = []
   private traffic: TrafficCar[] = []
+  // Crew bosses cruising their districts — visible faces for the turf war
+  private rivals: Rival[] = []
+  private nearRival: Rival | null = null
+  private rivalRace: Rival | null = null
+  private rivalToastCd = 0
   private blinkMat = new THREE.MeshBasicMaterial({ color: 0xff2233 })
   private garagePos = new THREE.Vector3()
   /** BayDay-style manual navigation target chosen on the city map (pink route). */
@@ -759,6 +787,7 @@ export class GameEngine {
     this.spawnShards()
     this.spawnDrones()
     this.spawnTraffic()
+    this.spawnRivals()
     this.spawnPedestrians()
     this.spawnCrates()
     this.spawnPickups()
@@ -6414,7 +6443,216 @@ export class GameEngine {
     }
   }
 
-  /** Mumbai icon: a colourful auto-rickshaw (3-wheeler, canopy + long tail). */
+  // =============== RIVAL CREW BOSSES ===============
+  // The turf war has faces: every crew boss physically cruises their home
+  // district in a signature car with a name tag. Roll up next to one and it
+  // stops, glows, and offers a 6-gate street duel (E). Beat a boss and the
+  // city remembers (save.rivalsBeaten); first win pays double.
+  private static readonly RIVAL_RIDES: Record<string, string> = {
+    north: 'limo',      // Big Ben — stately, long, gold
+    south: 'muscle',    // Rivet — steel-yard brute
+    west: 'lowrider',   // Duchess — market royalty
+    east: 'race',       // Lady Jin — the fastest thing in the Quarter
+  }
+
+  private makeNameTag(name: string, sub: string, colorCss: string): THREE.Sprite {
+    const c = document.createElement('canvas')
+    c.width = 256
+    c.height = 72
+    const x = c.getContext('2d')!
+    x.fillStyle = 'rgba(6,10,18,0.72)'
+    x.beginPath()
+    x.roundRect(8, 4, 240, 56, 10)
+    x.fill()
+    x.fillStyle = colorCss
+    x.fillRect(8, 62, 240, 5)
+    x.textAlign = 'center'
+    x.font = '900 28px system-ui, sans-serif'
+    x.fillStyle = '#f8fafc'
+    x.fillText(name, 128, 34)
+    x.font = '700 15px system-ui, sans-serif'
+    x.fillStyle = colorCss
+    x.fillText(sub.toUpperCase(), 128, 53)
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }))
+    sp.scale.set(3.6, 1.0, 1)
+    return sp
+  }
+
+  private spawnRivals(): void {
+    for (const crew of CREWS) {
+      const d = DISTRICTS.find((dd) => dd.id === crew.district)
+      if (!d) continue
+      const color = parseInt(crew.color.slice(1), 16)
+      const model = GameEngine.RIVAL_RIDES[crew.district] ?? 'sedan-sports'
+      const g = cloneCar(this.assets, model, color)
+      // Normalize like traffic: ~4.3 m road footprint, wheels on the ground
+      const bb = new THREE.Box3().setFromObject(g)
+      const len = bb.max.z - bb.min.z
+      const s = len > 0.01 ? 4.3 / len : 1
+      g.scale.setScalar(s)
+      g.position.y = -bb.min.y * s
+      // Boss glow — crew-colour underglow so you can pick them out at a block away
+      const glow = new THREE.Mesh(
+        new THREE.CircleGeometry(2.2, 20),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false })
+      )
+      glow.rotation.x = -Math.PI / 2
+      glow.position.y = 0.06
+      g.add(glow)
+      g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true })
+      // Cruise lane inside the home district
+      const axis: 'x' | 'z' = Math.random() > 0.5 ? 'x' : 'z'
+      const latMin = axis === 'x' ? d.minZ : d.minX
+      const latMax = axis === 'x' ? d.maxZ : d.maxX
+      const kMin = Math.ceil((latMin + HALF - ROAD / 2) / CELL)
+      const kMax = Math.floor((latMax + HALF - ROAD / 2) / CELL)
+      const laneIdx = THREE.MathUtils.clamp(Math.floor((kMin + kMax) / 2), 0, N)
+      const lane = -HALF + ROAD / 2 + laneIdx * CELL + (Math.random() > 0.5 ? 2.6 : -2.6)
+      const dir: 1 | -1 = Math.random() > 0.5 ? 1 : -1
+      const alongMin = axis === 'x' ? d.minX : d.minZ
+      const along = alongMin + Math.random() * ((axis === 'x' ? d.maxX : d.maxZ) - alongMin)
+      if (axis === 'x') {
+        g.position.set(along, 0, lane)
+        g.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2
+      } else {
+        g.position.set(lane, 0, along)
+        g.rotation.y = dir > 0 ? 0 : Math.PI
+      }
+      const tag = this.makeNameTag(crew.boss, crew.name, crew.color)
+      tag.position.set(g.position.x, 2.7, g.position.z)
+      g.visible = false
+      tag.visible = false
+      this.scene.add(g)
+      this.scene.add(tag)
+      this.rivals.push({
+        id: crew.district, name: crew.boss.toUpperCase(), crew: crew.name,
+        color, colorCss: crew.color, mesh: g, tag,
+        axis, lane, dir, speed: 0, cruise: 11 + Math.random() * 2,
+        heading: axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (dir > 0 ? 0 : Math.PI),
+        state: 'cruise', route: [], routeIdx: 0, cooldownUntil: 0,
+      })
+    }
+  }
+
+  private updateRivals(dt: number): void {
+    const active = this.lastZoneId === 'harbor'
+    let nearest: Rival | null = null
+    let nearestD = 14
+    for (const r of this.rivals) {
+      r.mesh.visible = active
+      r.tag.visible = active
+      if (!active) continue
+      const p = r.mesh.position
+      if (r.state === 'race') {
+        // Kinematic pursuit of the duel route, rubber-banded to the player so
+        // the duel stays close but the boss never teleports.
+        const cp = r.route[r.routeIdx]
+        const dx = cp.x - p.x
+        const dz = cp.z - p.z
+        const want = Math.atan2(dx, dz)
+        let dh = want - r.heading
+        while (dh > Math.PI) dh -= Math.PI * 2
+        while (dh < -Math.PI) dh += Math.PI * 2
+        r.heading += THREE.MathUtils.clamp(dh, -2.3 * dt, 2.3 * dt)
+        const gap = Math.hypot(this.pos.x - p.x, this.pos.z - p.z)
+        const band = THREE.MathUtils.clamp((gap - 40) / 80, -0.16, 0.16)
+        const turnSlow = 1 - Math.min(Math.abs(dh) / 1.2, 0.55)
+        const target = 17.5 * (1 + band) * turnSlow
+        r.speed += (target - r.speed) * Math.min(dt * 2.2, 1)
+        p.x += Math.sin(r.heading) * r.speed * dt
+        p.z += Math.cos(r.heading) * r.speed * dt
+        r.mesh.rotation.y = r.heading
+        if (Math.hypot(dx, dz) < 7) {
+          r.routeIdx += 1
+          if (r.routeIdx >= r.route.length) {
+            // The boss takes the duel
+            this.hooks.onToast(`🏁 ${r.name} took the duel — roll up and demand a rematch anytime`, 'warn')
+            this.synth.denied()
+            r.state = 'cooldown'
+            r.cooldownUntil = this.time + 90
+            this.rivalRace = null
+            this.clearMission()
+            continue
+          }
+        }
+      } else {
+        if (r.state === 'cooldown' && this.time > r.cooldownUntil) r.state = 'cruise'
+        // Cruise the home lanes like a local; stop for the player, wrap inside
+        // the district rather than the whole map — bosses patrol THEIR turf.
+        const d = DISTRICTS.find((dd) => dd.id === r.id)!
+        const along = r.axis === 'x' ? p.x : p.z
+        const playerAlong = r.axis === 'x' ? this.pos.x : this.pos.z
+        const playerLat = r.axis === 'x' ? this.pos.z : this.pos.x
+        const rel = (playerAlong - along) * r.dir
+        const blocked = rel > 0 && rel < 11 && Math.abs(playerLat - r.lane) < 3 && this.pos.y < 2 && !this.onFoot
+        const target = blocked ? 0 : r.cruise
+        r.speed += (target - r.speed) * Math.min(dt * (blocked ? 5 : 0.9), 1)
+        const step = r.speed * dt * r.dir
+        if (r.axis === 'x') p.x += step
+        else p.z += step
+        const lo = (r.axis === 'x' ? d.minX : d.minZ) - 30
+        const hi = (r.axis === 'x' ? d.maxX : d.maxZ) + 30
+        const now = r.axis === 'x' ? p.x : p.z
+        if (now > hi || now < lo) {
+          // Turn around on the spot rather than leaving the turf
+          r.dir = (r.dir * -1) as 1 | -1
+          r.heading = r.axis === 'x' ? (r.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (r.dir > 0 ? 0 : Math.PI)
+          r.mesh.rotation.y = r.heading
+        }
+      }
+      // Name tag floats and fades with distance
+      r.tag.position.set(p.x, 2.7, p.z)
+      const camD = this.camera.position.distanceTo(p)
+      ;(r.tag.material as THREE.SpriteMaterial).opacity = THREE.MathUtils.clamp(1.5 - camD / 45, 0, 1)
+      // Challenge proximity: in the car, no job running, boss cruising
+      if (r.state === 'cruise' && !this.onFoot && !this.mission && !this.attract && !this.paused && this.pos.y < 2) {
+        const dd = Math.hypot(this.pos.x - p.x, this.pos.z - p.z)
+        if (dd < nearestD) {
+          nearest = r
+          nearestD = dd
+        }
+      }
+    }
+    this.nearRival = nearest
+    if (nearest) {
+      // The boss rolls to a stop and waits for your answer
+      nearest.speed = Math.max(0, nearest.speed - dt * 12)
+      if (this.time > this.rivalToastCd) {
+        this.rivalToastCd = this.time + 12
+        const beaten = this.hooks.getSave().rivalsBeaten?.includes(nearest.id)
+        this.hooks.onToast(`🏁 ${nearest.name} (${nearest.crew}) rolls up beside you — ${beaten ? 'rematch? ' : ''}press E to race`, 'info')
+        this.synth.horn?.()
+      }
+    }
+  }
+
+  /** Accept the boss's duel: 6 gates, first to the last gate takes it. */
+  private startRivalRace(r: Rival): void {
+    if (this.mission || r.state === 'race') return
+    this.clearMission()
+    this.synth.jobStart()
+    this.missionStartT = this.time
+    const cps: THREE.Vector3[] = []
+    let prev = this.pos.clone()
+    for (let i = 0; i < 6; i++) {
+      let cp = this.openPoint(Math.random, prev, 55)
+      for (let t = 0; t < 30 && cp.distanceTo(prev) > 140; t++) cp = this.openPoint(Math.random, prev, 55)
+      cps.push(cp)
+      prev = cp
+    }
+    this.mission = { kind: 'race', cps, idx: 0, timer: gateSeconds(this.pos, cps[0], 1), total: 0, name: `⚔️ Duel — ${r.name}`, mods: [], damageHits: 0 }
+    r.state = 'race'
+    r.route = cps.map((c) => c.clone())
+    r.routeIdx = 0
+    r.speed = Math.max(r.speed, 4)
+    r.heading = Math.atan2(cps[0].x - r.mesh.position.x, cps[0].z - r.mesh.position.z)
+    this.rivalRace = r
+    this.hooks.onToast(`🏁 ${r.name} of the ${r.crew} wants a duel — 6 gates, first to the last gate takes it. GO!`, 'warn')
+  }
+
+
   private makeTukTuk(color: number): THREE.Group {
     const g = new THREE.Group()
     const body = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.2 })
@@ -6826,7 +7064,10 @@ export class GameEngine {
     this.keys.add(k)
     if (k === 'e' && !this.paused && !this.attract) {
       if (this.nearGarage) this.hooks.onPressE()
-      else if (this.nearMarker) {
+      else if (this.nearRival) {
+        if (this.mission) this.hooks.onToast('Finish your current job first', 'warn')
+        else this.startRivalRace(this.nearRival)
+      } else if (this.nearMarker) {
         if (this.mission) this.hooks.onToast('Finish your current job first', 'warn')
         else this.acceptMarker()
       }
@@ -7099,6 +7340,7 @@ export class GameEngine {
     }
     this.updateCar(dt)
     this.updateTraffic(dt)
+    this.updateRivals(dt)
     this.updateRoadEvents(dt)
     this.updateCruisers(dt)
     this.updateCred(dt)
@@ -9506,6 +9748,13 @@ export class GameEngine {
     this.crewJob = null
     this.dailyJob = null
     this.weeklyJob = null
+    // A duel that ends without a winner (timer, arrest, new job) sends the
+    // boss back to cruising — rematch whenever
+    if (this.rivalRace) {
+      this.rivalRace.state = 'cooldown'
+      this.rivalRace.cooldownUntil = this.time + 90
+      this.rivalRace = null
+    }
     this.mission = null
     this.markerBeacon.visible = false
     this.credMissionBanked = 0 // contract-scoped cred bonus resets with the job
@@ -10004,6 +10253,22 @@ export class GameEngine {
           const reward = this.payContract(Math.round(380 + m.total * 22))
           const save = this.hooks.getSave()
           save.stats.races += 1
+          // Crew-boss duel: beating the boss to the last gate pays a bounty and
+          // the city remembers — first win over each boss pays double.
+          if (this.rivalRace) {
+            const r = this.rivalRace
+            const first = !save.rivalsBeaten.includes(r.id)
+            if (first) save.rivalsBeaten.push(r.id)
+            const bounty = first ? 600 : 250
+            this.grantCash(bounty)
+            this.grantXp(first ? 300 : 120)
+            this.hooks.onToast(`👑 You beat ${r.name}${first ? ` — the ${r.crew} just learned your name` : ' again'}! Bounty +$${bounty}`, 'good')
+            this.hooks.onMilestone?.(`rival.${r.id}`)
+            r.state = 'cooldown'
+            r.cooldownUntil = this.time + 120
+            this.rivalRace = null
+            this.hooks.commit()
+          }
           this.unlockAchievement('first-race')
           const raceTime = Math.round(this.time - this.missionStartT) // real elapsed seconds
           if (raceTime < 100) this.bumpGoal('racefast')
@@ -10015,7 +10280,7 @@ export class GameEngine {
           this.shiftOnMissionDone(m)
           this.clearMission()
         } else {
-          this.hooks.onToast(`Gate ${m.idx}/8 — keep going!`, 'info')
+          this.hooks.onToast(`Gate ${m.idx}/${m.cps.length} — keep going!`, 'info')
         }
       }
     }
@@ -10300,6 +10565,9 @@ export class GameEngine {
       mission,
       marker: this.nearMarker && !this.mission
         ? { kind: this.nearMarker.kind, mods: this.nearMarker.mods.map((mod) => MOD_INFO[mod].chip) }
+        : null,
+      rival: this.nearRival && !this.mission
+        ? { name: this.nearRival.name, crew: this.nearRival.crew, color: this.nearRival.colorCss, beaten: save.rivalsBeaten?.includes(this.nearRival.id) ?? false }
         : null,
       shift: save.tutorialDone
         ? {

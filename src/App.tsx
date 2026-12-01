@@ -1311,6 +1311,15 @@ export default function App() {
                   {hud.mission.credPct > 0 && <span className="text-amber-300"> · CRED +{hud.mission.credPct}%</span>}
                 </div>
               </div>
+            ) : hud.rival ? (
+              /* crew boss rolled up beside you — street duel offer */
+              <div className="hud-panel w-56 max-w-[62vw] sm:w-[22rem] sm:max-w-[80vw]" style={{ borderColor: `${hud.rival.color}66` }}>
+                <div className="flex justify-between items-center">
+                  <span className="font-bold text-sm" style={{ color: hud.rival.color }}>🏁 {hud.rival.name}</span>
+                  <span className="text-[11px] text-slate-300">press <span className="key-cap">E</span> to race</span>
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5">{hud.rival.crew}{hud.rival.beaten ? ' · beaten before — rematch' : ' · unbeaten boss'} · 6-gate duel</div>
+              </div>
             ) : hud.marker ? (
               /* contract beacon accept card — drive in, read the terms, press E */
               <div className={`hud-panel ${JOB_BORDER_CLS[hud.marker.kind] ?? 'border-cyan-400/40'} w-56 max-w-[62vw] sm:w-[22rem] sm:max-w-[80vw]`}>
@@ -1429,7 +1438,7 @@ export default function App() {
                 {(hud.onFoot || hud.speedKmh < 25) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter car" tap="f" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="👊" aria="Punch" tap="g" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="⤴" aria="Jump" hold=" " small />}
-                {(hud.nearGarage || hud.marker) && <TouchBtn engine={engineRef.current} label="E" aria="Accept job" tap="e" small />}
+                {(hud.nearGarage || hud.marker || hud.rival) && <TouchBtn engine={engineRef.current} label="E" aria="Accept job" tap="e" small />}
                 {hud.stuck && <TouchBtn engine={engineRef.current} label={<IcoReset />} aria="Reset car" tap="r" small />}
                 <button onClick={() => setOverlay(overlay === 'map' ? null : 'map')} className="touch-btn touch-btn-sm" aria-label="Map"><IcoMap /></button>
                 <TouchBtn engine={engineRef.current} label={<IcoHorn />} aria="Horn" tap="h" small />
@@ -1462,7 +1471,7 @@ export default function App() {
               </div>
             )}
             {/* contract beacon accept card — edge-docked like the mission tracker (mobile) */}
-            {isTouch && !hud.mission && hud.marker && !overlay && (
+            {isTouch && !hud.mission && hud.marker && !hud.rival && !overlay && (
               <div className={`nc-mission hud-panel ${JOB_BORDER_CLS[hud.marker.kind] ?? 'border-cyan-400/40'} w-44 px-2 py-1.5 pointer-events-none`}>
                 <div className={`font-bold text-[11px] leading-tight ${JOB_TEXT_CLS[hud.marker.kind] ?? 'text-cyan-300'}`}>
                   {JOB_LABEL[hud.marker.kind] ?? hud.marker.kind}
@@ -1475,6 +1484,14 @@ export default function App() {
                   </div>
                 )}
                 <div className="text-[10px] text-slate-300 mt-0.5">Tap <span className="key-cap">E</span> to accept</div>
+              </div>
+            )}
+            {/* crew boss duel offer — edge-docked (mobile) */}
+            {isTouch && !hud.mission && hud.rival && !overlay && (
+              <div className="nc-mission hud-panel w-44 px-2 py-1.5 pointer-events-none" style={{ borderColor: `${hud.rival.color}66` }}>
+                <div className="font-bold text-[11px] leading-tight" style={{ color: hud.rival.color }}>🏁 {hud.rival.name}</div>
+                <div className="text-[10px] text-slate-400 leading-tight">{hud.rival.crew}{hud.rival.beaten ? ' · rematch' : ''}</div>
+                <div className="text-[10px] text-slate-300 mt-0.5">Tap <span className="key-cap">E</span> to race</div>
               </div>
             )}
             {/* FIRST NIGHT guide — same card, edge-docked with ✕ (mobile) */}

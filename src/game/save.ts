@@ -82,6 +82,8 @@ export interface SaveData {
   zonesSeen: string[]
   /** Story beats (Mia's thread) already shown — each fires exactly once. */
   storySeen: string[]
+  /** Crew bosses beaten in a street duel (district ids) — first win pays extra */
+  rivalsBeaten: string[]
   /** broken part id from the last WRECK (see BREAKDOWNS). Null = nothing broken.
       The part carries a driving penalty until the garage repairs it. */
   breakdown: string | null
@@ -132,6 +134,7 @@ export function defaultSave(): SaveData {
     laps: 0,
     zonesSeen: [],
     storySeen: [],
+    rivalsBeaten: [],
     breakdown: null,
     settings: { quality: 'auto', brightness: 1, masterVol: 1, musicVol: 1, sfxVol: 1, camShake: true },
   }
