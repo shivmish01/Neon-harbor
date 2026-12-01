@@ -9,7 +9,7 @@ import { GameEngine, type HudState } from './game/engine'
 import { loadGameAssets, type GameAssets } from './game/assets'
 import {
   SKINS, THEMES, HARBOR_PASS_ID, HARBOR_PASS_ITEMS, GAME_VERSION, GAME_TITLE,
-  ACHIEVEMENTS, DISTRICTS, UPGRADES, WORLD_ZONES, breakdownById,
+  ACHIEVEMENTS, DISTRICTS, UPGRADES, WORLD_ZONES, breakdownById, feelForSkin,
   type Skin, type Theme, type UpgradeId,
 } from './game/content'
 import { loadSave, persistSave, defaultSave, type SaveData, dailyKey, weekKey } from './game/save'
@@ -43,7 +43,7 @@ const PHOTO_FILTERS = [
 export default function App() {
   const [screen, setScreen] = useState<Screen>('boot')
   const [overlay, setOverlay] = useState<Overlay>(null)
-  const [shopTab, setShopTab] = useState<'skins' | 'themes' | 'upgrades'>('skins')
+  const [shopTab, setShopTab] = useState<'skins' | 'themes' | 'upgrades' | 'garage'>('skins')
   // The car on the showroom turntable — follows the equipped skin until the
   // player taps another card.
   const [showSkinId, setShowSkinId] = useState<string | null>(null)
@@ -2945,11 +2945,71 @@ export default function App() {
             )}
 
             {/* Tabs */}
-            <div className="shop-tabs flex gap-2 mb-4">
+            <div className="shop-tabs flex gap-2 mb-4 flex-wrap">
               <button onClick={() => setShopTab('skins')} className={`shop-tab ${shopTab === 'skins' ? 'shop-tab-on' : ''}`}>CARS &amp; PAINT</button>
+              <button onClick={() => setShopTab('garage')} className={`shop-tab ${shopTab === 'garage' ? 'shop-tab-on' : ''}`}>🏁 MY GARAGE</button>
               <button onClick={() => setShopTab('themes')} className={`shop-tab ${shopTab === 'themes' ? 'shop-tab-on' : ''}`}>CITY THEMES</button>
               <button onClick={() => setShopTab('upgrades')} className={`shop-tab ${shopTab === 'upgrades' ? 'shop-tab-on' : ''}`}>UPGRADES</button>
             </div>
+
+            {/* MY GARAGE — BayDay-style collection: every car in the game,
+                owned ones fully lit with handling stats, locked ones
+                silhouetted with their price. Tap an owned car to drive it. */}
+            {shopTab === 'garage' && (() => {
+              const ownedCount = SKINS.filter((s) => owned(s.id)).length
+              const bar = (label: string, v: number) => (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[8px] tracking-widest text-slate-500 w-9">{label}</span>
+                  <div className="h-1 flex-1 rounded-full bg-slate-700 overflow-hidden">
+                    <div className="h-full rounded-full bg-cyan-400" style={{ width: `${Math.round(Math.min(1, v / 1.3) * 100)}%` }} />
+                  </div>
+                </div>
+              )
+              return (
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="text-xs text-slate-400 tracking-widest">COLLECTED <span className="text-cyan-300 font-black">{ownedCount} / {SKINS.length}</span></div>
+                    <div className="h-1.5 w-40 max-w-[40%] rounded-full bg-slate-700 overflow-hidden">
+                      <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-fuchsia-400" style={{ width: `${Math.round((ownedCount / SKINS.length) * 100)}%` }} />
+                    </div>
+                  </div>
+                  <div className="grid md:grid-cols-3 grid-cols-2 gap-3">
+                    {SKINS.map((item) => {
+                      const f = feelForSkin(item)
+                      const isOwn = owned(item.id)
+                      const isEq = save.skin === item.id
+                      const locked = !isOwn
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => { setShowSkinId(item.id); if (isOwn && !isEq) equipItem(item.id) }}
+                          className={`rounded-xl border p-3 flex flex-col transition-all cursor-pointer ${
+                            isEq ? 'border-cyan-400 bg-cyan-500/10 shadow-[0_0_18px_rgba(34,211,238,0.25)]'
+                            : isOwn ? 'border-slate-600 bg-slate-800/80 hover:border-cyan-400/60'
+                            : 'border-slate-800 bg-slate-900/70 opacity-55 hover:opacity-80'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="w-8 h-8 rounded-lg border border-white/15" style={{ background: `#${item.body.toString(16).padStart(6, '0')}`, boxShadow: locked ? 'none' : `0 0 10px #${item.glow.toString(16).padStart(6, '0')}` }} />
+                            {isEq && <span className="text-[9px] font-black tracking-widest text-cyan-300 border border-cyan-400/60 rounded-full px-2 py-0.5">DRIVING</span>}
+                            {locked && <span className="text-[9px] font-black tracking-widest text-slate-500">🔒 {item.earned ? 'EARN IT' : item.premium ? 'VPLAY' : item.minLevel > save.level ? `LVL ${item.minLevel}` : `$${item.price.toLocaleString()}`}</span>}
+                          </div>
+                          <div className={`font-black tracking-wide mt-2 text-sm ${locked ? 'text-slate-500' : 'text-white'}`}>{item.name}</div>
+                          <div className="mt-2 space-y-1">
+                            {bar('TOP', f.top)}
+                            {bar('ACCEL', f.accel)}
+                            {bar('GRIP', f.grip)}
+                            {bar('DRIFT', f.drift)}
+                          </div>
+                          <div className={`text-[10px] mt-2 flex-1 ${locked ? 'text-slate-600' : 'text-slate-400'}`}>{item.desc}</div>
+                          {isOwn && !isEq && <div className="mt-2 text-center text-[10px] font-black tracking-widest text-cyan-300/90 border border-cyan-400/40 rounded-lg py-1">TAP TO DRIVE</div>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
 
             {shopTab === 'skins' && (
               <ShowroomPanel skin={getSkin(showSkinId ?? save.skin)} />
