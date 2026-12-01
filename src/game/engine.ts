@@ -20,7 +20,7 @@ import { cloneCar, cloneCharacter, cloneHero, charMeasure, CITY_BY_KIND, type Ga
 
 // ---------- Public types shared with the React UI ----------
 export interface HudMission {
-  kind: 'delivery' | 'race' | 'taxi' | 'getaway'
+  kind: 'delivery' | 'race' | 'taxi' | 'getaway' | 'heist'
   name: string
   timer: number // seconds left; -1 = no countdown (getaway)
   dist: number
@@ -131,9 +131,11 @@ const TOTAL_SHARDS = 24
 
 const MAX_SPEED = 40 // m/s (~144 km/h)
 const BOOST_MULT = 1.55
-// BayDay-weight arcade handling: launches feel punchy, brakes bite hard
-const ACCEL = 30
-const BRAKE = 46
+// BayDay/GTA-weight arcade handling, measured against GTA:SA handling.cfg
+// feel: 0-100 km/h in ~3.5 s (was 1.35 — toy rocket), 100-0 in ~19 m
+// (was 6.7 — a wall). Launch stays punchy, but the car carries mass.
+const ACCEL = 13
+const BRAKE = 13
 const CAR_R = 1.6
 // Street Cred: chain cred thresholds that step the multiplier ×2 → ×5
 const CRED_STEPS = [100, 250, 500, 900]
@@ -258,6 +260,10 @@ type Mission =
   | { kind: 'race'; cps: THREE.Vector3[]; idx: number; timer: number; total: number; name: string; mods: ModId[]; damageHits: number }
   | { kind: 'taxi'; stage: 'pickup' | 'ride'; a: THREE.Vector3; b: THREE.Vector3; timer: number; name: string; passenger: THREE.Group | null; dist: number; mods: ModId[]; damageHits: number; late: boolean }
   | { kind: 'getaway'; heat0: number; name: string; mods: ModId[]; damageHits: number }
+  // Harbor Heist — the 4-stage set piece (BayDay/GTA mission arc):
+  // SCOPE the score → CRACK it (hold still, heat spikes) → ESCAPE the Patrol
+  // (no clock, heat must bleed out) → DROP the loot at the fence for the pay.
+  | { kind: 'heist'; stage: 'scope' | 'crack' | 'escape' | 'drop'; a: THREE.Vector3; b: THREE.Vector3; timer: number; crackT: number; name: string; mods: ModId[]; damageHits: number }
 
 // Contract modifiers (Phase 1, step 3): change HOW you drive, not just the pay
 type ModId = 'rush' | 'fragile' | 'hot' | 'vip' | 'clean'
@@ -268,7 +274,7 @@ const MOD_INFO: Record<ModId, { chip: string; blurb: string }> = {
   vip: { chip: '🎩 VIP', blurb: 'no crashes = double tip' },
   clean: { chip: '🌙 CLEAN RUN', blurb: 'finish undamaged: +25%' },
 }
-const JOB_COLORS: Record<Mission['kind'], number> = { delivery: 0x22d3ee, taxi: 0xfbbf24, race: 0xf472b6, getaway: 0xf87171 }
+const JOB_COLORS: Record<Mission['kind'], number> = { delivery: 0x22d3ee, taxi: 0xfbbf24, race: 0xf472b6, getaway: 0xf87171, heist: 0xfde047 }
 
 /** A contract marker on the map: small colored beam, drive in + E to accept. */
 interface ContractMarker {
@@ -7705,8 +7711,9 @@ export class GameEngine {
       const aSt = this.padSteer ?? this.swipeSteer ?? joySteer
       const steer = aSt !== null ? -aSt : (left ? 1 : 0) - (right ? 1 : 0)
       // BayDay-weight grip: the car HOLDS its line in corners — slides are a
-      // handbrake choice, not the default. Old 7.5 read as wet ice.
-      const grip = handbrake ? 1.4 / feel.drift : 9.5 * tiresMul * bd.grip * feel.grip
+      // handbrake choice, not the default. Handbrake grip 2.6 keeps a drift a
+      // controllable slide (~50-70°) instead of a full spin (was 1.4 → 142°).
+      const grip = handbrake ? 2.6 / feel.drift : 9.5 * tiresMul * bd.grip * feel.grip
       // Steering authority normally scales with speed — but a throttle-held
       // crawl must STILL turn (GTA-style). Full lock arrives early (/8) so
       // low-speed cornering feels like an arcade street car, not a boat.
@@ -7718,7 +7725,7 @@ export class GameEngine {
       // 14 m road in 0.3 s (audit measured 174° slip). Half authority at top
       // speed — twitchy in town, planted on straights, like BayDay/GTA.
       const hiSpeed = 1 - 0.5 * THREE.MathUtils.clamp(Math.abs(s) / MAX_SPEED, 0, 1)
-      const turnRate = steer * 2.6 * tiresMul * bd.steer * feel.steer * speedF * hiSpeed * (handbrake ? 1.5 : 1)
+      const turnRate = steer * 2.35 * tiresMul * bd.steer * feel.steer * speedF * hiSpeed * (handbrake ? 1.2 : 1)
       this.heading += turnRate * dt * Math.sign(s >= 0 ? 1 : -1)
       const newDir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
       const lat = this.vel.clone().sub(newDir.clone().multiplyScalar(this.vel.dot(newDir)))
@@ -7726,10 +7733,10 @@ export class GameEngine {
       this.vel.copy(newDir.multiplyScalar(s)).add(lat)
       const onRoad = this.isOnRoad(this.pos.x, this.pos.z)
       // Off-road (sand/grass) slows you but must never feel like wet cement —
-      // the beach is a playground, not a trap. 1.2 gives ~70 km/h cruising on
-      // sand vs ~130 on asphalt, and lifting the throttle doesn't slam the
-      // car to a standstill.
-      const drag = onRoad ? 0.55 : 1.2
+      // the beach is a playground, not a trap. On-road drag 0.30 (was 0.55):
+      // paired with the lower ACCEL it gives a GTA-like rev-up curve — punchy
+      // launch, honest ramp to top speed, and real coasting when you lift.
+      const drag = onRoad ? 0.3 : 1.2
       this.vel.multiplyScalar(Math.exp(-dt * drag))
       // Beach nudge: sand is a playground, never a trap — but a one-line toast
       // (rate-limited, notification column, zero overlay) points the player
@@ -9583,7 +9590,7 @@ export class GameEngine {
     this.hooks.onToast(this.camMode === 2 ? '🚗 In-car view — GPS on the dash' : this.camMode === 1 ? '📷 Camera: far' : '📷 Camera: near', 'info')
   }
 
-  startMission(kind: 'delivery' | 'race' | 'taxi' | 'getaway', mods: ModId[] = [], rand: () => number = Math.random): void {
+  startMission(kind: 'delivery' | 'race' | 'taxi' | 'getaway' | 'heist', mods: ModId[] = [], rand: () => number = Math.random): void {
     const save = this.hooks.getSave()
     // Starting a new contract must never orphan the previous one's world props
     this.clearMission()
@@ -9609,6 +9616,14 @@ export class GameEngine {
       this.heat = Math.max(this.heat, 3.2)
       this.mission = { kind, heat0: 3.2, name: `Getaway Contract ${save.stats.getaways + 1}`, mods, damageHits: 0 }
       this.hooks.onToast('The Patrol is onto this run — lose them and stay lost!', 'warn')
+    } else if (kind === 'heist') {
+      // 🎯 HEIST — the headline set piece. Scope far away, crack on site,
+      // escape the heat spike, then fence the loot across town.
+      const a = this.openPoint(rand, this.pos, 70)
+      const b = this.openPoint(rand, a, 120)
+      const timer = Math.round((this.pos.distanceTo(a) / 9 + 34) * rush)
+      this.mission = { kind, stage: 'scope', a, b, timer, crackT: 3, name: `Harbor Heist ${save.stats.heists + 1}`, mods, damageHits: 0 }
+      this.hooks.onToast('🎯 HEIST — case the score: reach the GOLD beacon', 'good')
     } else {
       const cps: THREE.Vector3[] = []
       let prev = this.pos.clone()
@@ -9954,7 +9969,9 @@ export class GameEngine {
       chevrons and turn guidance. Runs every frame; cheap when no mission. */
   private updateRide(dt: number): void {
     const m = this.mission
-    const t = m && (m.kind === 'delivery' || m.kind === 'taxi') ? (m.stage === 'pickup' ? m.a : m.b) : null
+    const t = m && (m.kind === 'delivery' || m.kind === 'taxi') ? (m.stage === 'pickup' ? m.a : m.b)
+      : m && m.kind === 'heist' && m.stage !== 'escape' ? (m.stage === 'drop' ? m.b : m.a)
+      : null
     const riding = !!m && m.kind === 'taxi' && m.stage === 'ride'
 
     // ---- route chevrons + turn prompt (any point-to-point mission) ----
@@ -10087,7 +10104,11 @@ export class GameEngine {
 
   /** Spawn one contract beacon on an open road point, ≥120 m from the others. */
   private spawnContractMarker(): void {
+    const level = this.hooks.getSave().level
     const kinds: Mission['kind'][] = ['delivery', 'taxi', 'race', 'getaway']
+    // Harbor Heist unlocks at LVL 3 — the headline set piece, deliberately
+    // scarcer than bread-and-butter work so it always feels like an event.
+    if (level >= 3 && Math.random() < 0.3) kinds.push('heist')
     let kind = kinds[Math.floor(Math.random() * kinds.length)]
     // Avoid doubling a kind that's already on the map when a re-roll agrees
     if (this.contractMarkers.some((mk) => mk.kind === kind) && Math.random() < 0.7) {
@@ -10323,7 +10344,10 @@ export class GameEngine {
       return
     }
     this.missionPeakStars = Math.max(this.missionPeakStars, Math.floor(this.heat))
-    if (m.kind !== 'getaway') {
+    // Getaway has no clock; a heist's ESCAPE leg is likewise fought against
+    // the heat gauge, not a timer. Every other stage counts down.
+    const clockless = m.kind === 'getaway' || (m.kind === 'heist' && m.stage === 'escape')
+    if (!clockless) {
       m.timer -= dt
       if (m.timer <= 0) {
         // Harbor Rides: a late taxi never FAILS — the tip is lost, the fare
@@ -10357,6 +10381,60 @@ export class GameEngine {
         this.hooks.onMissionDone(m.name, reward)
         this.shiftOnMissionDone(m)
         this.clearMission()
+      }
+      return
+    }
+    if (m.kind === 'heist') {
+      // ---- ESCAPE: the loot is aboard and the Patrol is hunting. No beacon,
+      // no clock — stay free until the heat bleeds out (getaway rules). ----
+      if (m.stage === 'escape') {
+        this.markerBeacon.visible = false
+        if (this.heat < 0.8) {
+          m.stage = 'drop'
+          m.timer = Math.round(this.pos.distanceTo(m.b) / 9 + 28)
+          this.synth.checkpoint()
+          this.hooks.onToast('🎯 Heat lost — get the score to the FENCE before the clock dies!', 'good')
+        }
+        return
+      }
+      const target = m.stage === 'drop' ? m.b : m.a
+      this.markerBeacon.position.set(target.x, 20, target.z)
+      this.markerBeacon.visible = true
+      // ---- CRACK: parked inside the ring, holding still while the drill runs.
+      // Moving or getting rammed stalls the progress — tension by design. ----
+      if (m.stage === 'crack') {
+        const d = this.pos.distanceTo(m.a)
+        if (d < 9 && this.vel.length() < 3 && !this.onFoot) {
+          m.crackT -= dt
+          if (m.crackT <= 0) {
+            m.stage = 'escape'
+            this.heat = Math.max(this.heat, 3.2)
+            this.synth.denied()
+            this.shake = Math.min(this.shake + 0.5, 0.9)
+            this.hooks.onToast('🚨 VAULT CRACKED — silent alarm tripped! LOSE THE PATROL!', 'warn')
+          }
+        }
+        return
+      }
+      if (this.pos.distanceTo(target) < 7.5) {
+        if (m.stage === 'scope') {
+          m.stage = 'crack'
+          this.synth.checkpoint()
+          this.hooks.onToast('🎯 Score marked — STOP inside the ring and hold still to crack it', 'info')
+        } else {
+          // ---- DROP: fenced. The big pay — base scales with the distance
+          // hauled and the seconds left; peak-heat and cred multipliers apply.
+          const reward = this.payContract(Math.round(650 + m.a.distanceTo(m.b) * 1.1 + m.timer * 6))
+          const save = this.hooks.getSave()
+          save.stats.heists += 1
+          this.grantCash(reward)
+          this.grantXp(450)
+          this.synth.missionDone()
+          this.hooks.onToast(`🎯 Heist complete — the fence pays full weight. NIGHTHAWK legend grows.`, 'good')
+          this.hooks.onMissionDone(m.name, reward)
+          this.shiftOnMissionDone(m)
+          this.clearMission()
+        }
       }
       return
     }
@@ -10620,6 +10698,7 @@ export class GameEngine {
         m.kind === 'delivery' ? Math.round(200 + m.a.distanceTo(m.b) * 0.9 + m.timer * 5) :
         m.kind === 'taxi' ? Math.round(120 + m.dist * 0.8 + m.timer * 4) :
         m.kind === 'race' ? Math.round(380 + m.total * 22) :
+        m.kind === 'heist' ? Math.round(650 + m.a.distanceTo(m.b) * 1.1 + m.timer * 6) :
         Math.round(300 + m.heat0 * 130)
       const payoutEst = Math.round(base * this.heatPayMult() * (1 + this.credPayPct() / 100))
       const live = { payoutEst, heatMult: this.heatPayMult(), credPct: this.credPayPct() }
@@ -10629,6 +10708,14 @@ export class GameEngine {
       } else if (m.kind === 'race') {
         const cp = m.cps[m.idx]
         mission = { kind: m.kind, name: m.name, timer: m.timer, dist: this.pos.distanceTo(cp), stage: `Gate ${m.idx + 1}/8`, ...live }
+      } else if (m.kind === 'heist') {
+        const label =
+          m.stage === 'scope' ? 'STEP 1/4 — Case the score' :
+          m.stage === 'crack' ? `STEP 2/4 — Cracking… ${Math.max(0, m.crackT).toFixed(1)}s (hold still)` :
+          m.stage === 'escape' ? `STEP 3/4 — Heat ${Math.floor(this.heat)}★ — lose the Patrol!` :
+          'STEP 4/4 — Fence the loot'
+        const t = m.stage === 'drop' ? m.b : m.a
+        mission = { kind: m.kind, name: m.name, timer: m.stage === 'escape' ? -1 : m.timer, dist: m.stage === 'escape' ? 0 : this.pos.distanceTo(t), stage: label, ...live }
       } else {
         mission = { kind: m.kind, name: m.name, timer: -1, dist: 0, stage: `Heat ${Math.floor(this.heat)}★ — evade the Patrol!`, ...live }
       }
@@ -10820,6 +10907,7 @@ export class GameEngine {
     const m = this.mission
     if (m.kind === 'delivery' || m.kind === 'taxi') return m.stage === 'pickup' ? m.a : m.b
     if (m.kind === 'race') return m.cps[m.idx]
+    if (m.kind === 'heist') return m.stage === 'escape' ? null : m.stage === 'drop' ? m.b : m.a
     return null
   }
 

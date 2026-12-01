@@ -2779,6 +2779,18 @@ export default function App() {
                 </p>
                 <div className="text-emerald-400 text-sm font-bold mt-3">~$700 + big XP</div>
               </button>
+              <button
+                onClick={() => { engineRef.current?.startMission('heist'); setOverlay(null) }}
+                disabled={save.level < 3}
+                className={`job-card border-yellow-400/40 hover:border-yellow-200 ${save.level < 3 ? 'opacity-40 cursor-not-allowed' : ''}`}
+              >
+                <div className="text-3xl mb-2">🎯</div>
+                <div className="text-lg font-bold text-yellow-300">Harbor Heist</div>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  The big one, in four moves: case the score, crack it on site, lose the Patrol heat spike, then fence the loot across town. The heat you survive raises the pay.
+                </p>
+                <div className="text-emerald-400 text-sm font-bold mt-3">{save.level < 3 ? '🔒 Unlocks at LVL 3' : '~$1,000+ × heat & cred'}</div>
+              </button>
             </div>
             {hud?.mission && (
               <button
@@ -3431,9 +3443,9 @@ function touchTitle(t: string) {
 
 // Contract beacons on the map (Phase 1 step 3): per-job labels and colors for
 // the accept card that appears when you drive into one.
-const JOB_LABEL: Record<string, string> = { delivery: 'COURIER RUN', taxi: 'TAXI FARE', race: 'STREET RACE', getaway: 'GETAWAY' }
-const JOB_TEXT_CLS: Record<string, string> = { delivery: 'text-cyan-300', taxi: 'text-amber-300', race: 'text-pink-300', getaway: 'text-red-300' }
-const JOB_BORDER_CLS: Record<string, string> = { delivery: 'border-cyan-400/40', taxi: 'border-amber-400/40', race: 'border-pink-400/40', getaway: 'border-red-400/40' }
+const JOB_LABEL: Record<string, string> = { delivery: 'COURIER RUN', taxi: 'TAXI FARE', race: 'STREET RACE', getaway: 'GETAWAY', heist: 'HEIST' }
+const JOB_TEXT_CLS: Record<string, string> = { delivery: 'text-cyan-300', taxi: 'text-amber-300', race: 'text-pink-300', getaway: 'text-red-300', heist: 'text-yellow-300' }
+const JOB_BORDER_CLS: Record<string, string> = { delivery: 'border-cyan-400/40', taxi: 'border-amber-400/40', race: 'border-pink-400/40', getaway: 'border-red-400/40', heist: 'border-yellow-400/40' }
 function touchHint(h: string) {
   if (/WASD|arrow keys|HOLD W/i.test(h)) return 'Push the joystick UP to drive — steer by swiping the RIGHT side of the screen'
   if (/Tap A or D/i.test(h)) return 'Swipe LEFT or RIGHT on the right side to turn — flick for sharp turns. Try a corner'
