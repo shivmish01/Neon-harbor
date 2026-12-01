@@ -485,6 +485,11 @@ const BODY_PAINT_RE = /_body_pbr(\.\d+)?$/
 const PANEL_PAINT_RE = /_paint_x(\.\d+)?$/
 const CHROME_RE = /_chrome_x(\.\d+)?$/
 const GLASS_RE = /_(window_)?glass(_x)?(\.\d+)?$/i
+// Running gear must NEVER take the paint tint — a white car with light-gray
+// tires reads as a clay toy. Rubber stays rubber, rims stay graphite metal.
+const TIRE_RE = /_tire_x(\.\d+)?$/
+const RIM_RE = /_(rim|hubcap)_x(\.\d+)?$/
+const TRIM_RE = /_trim_charcoal_x(\.\d+)?$/
 
 /** One material through the night-paint booth. Exported so the garage
     showroom renders cars EXACTLY the way the game paints them. */
@@ -537,6 +542,15 @@ export function nightPaint(m: THREE.Material, tintColor: THREE.Color | null): TH
       envMapIntensity: 1.5,
       depthWrite: false,
     })
+  }
+  if (TIRE_RE.test(name)) {
+    return new THREE.MeshStandardMaterial({ name, color: 0x0b0d11, metalness: 0.05, roughness: 0.92 })
+  }
+  if (RIM_RE.test(name)) {
+    return new THREE.MeshStandardMaterial({ name, color: 0x757e8f, metalness: 1.0, roughness: 0.24, envMapIntensity: 1.7 })
+  }
+  if (TRIM_RE.test(name)) {
+    return new THREE.MeshStandardMaterial({ name, color: 0x14171d, metalness: 0.3, roughness: 0.6 })
   }
   const c = (m as THREE.MeshStandardMaterial).clone()
   if (tintColor) {

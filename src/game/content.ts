@@ -292,7 +292,7 @@ export const HORN_RANGE = (lv: number) => 15 + 4 * lv
 
 // ---------- CAR SKINS ----------
 export const SKINS: Skin[] = [
-  { id: 'stock',    name: 'Harbor Gray',   desc: 'Factory fresh port-runner coupe.',        price: 0,   premium: false, minLevel: 1, body: 0x8a93a6, glow: 0x22d3ee },
+  { id: 'stock',    name: 'Harbor Slate',  desc: 'Factory fresh port-runner coupe.',        price: 0,   premium: false, minLevel: 1, body: 0x525b6b, glow: 0x22d3ee },
   { id: 'blue',     name: 'Midnight Blue', desc: 'Deep-sea metallic with cyan underglow.',  price: 300, premium: false, minLevel: 1, body: 0x1d4ed8, glow: 0x38bdf8, vcId: 'skin.blue' },
   { id: 'amber',    name: 'Taxi Amber',    desc: 'Ride-share legend. Smells like hustle.',  price: 450, premium: false, minLevel: 1, body: 0xf59e0b, glow: 0xfde047, model: 'taxi', vcId: 'skin.amber' },
   { id: 'white',    name: 'Rally White',   desc: 'Clean, loud, and gone before the echo.',  price: 600, premium: false, minLevel: 1, body: 0xf1f5f9, glow: 0x4ade80, model: 'hatchback-sports', vcId: 'skin.white' },

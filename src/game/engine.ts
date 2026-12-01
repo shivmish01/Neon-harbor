@@ -6162,15 +6162,19 @@ export class GameEngine {
   }
 
   // =============== CAR ===============
+  /** Measured footprint of the current car model (car-local, after 4.4m
+      normalization) — every bolt-on FX hugs these numbers, not old guesses. */
+  private carDims = { halfW: 0.89, frontZ: 2.2, rearZ: -2.2, topY: 1.41 }
+  private tailStrip: THREE.Mesh | null = null
+  private drlMeshes: THREE.Mesh[] = []
+
   private buildCar(): void {
     const g = this.car
     // Exhaust flames + brake-light strip live outside the model (game-driven FX)
-    this.flameL.position.set(-0.55, 0.35, -2.85)
-    this.flameR.position.set(0.55, 0.35, -2.85)
     this.flameL.visible = false
     this.flameR.visible = false
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.16, 0.08), this.taillightMat)
-    tail.position.set(0, 0.62, -2.29)
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.taillightMat)
+    this.tailStrip = tail
     g.add(tail, this.flameL, this.flameR)
 
     // Underglow disc
@@ -6209,19 +6213,49 @@ export class GameEngine {
 
     // DRL blades — thin always-on LED light bars at the front + projector dots
     const drlMat = new THREE.MeshBasicMaterial({ color: 0xf2f7ff })
-    const drlGeom = new THREE.BoxGeometry(0.82, 0.07, 0.06)
+    const drlGeom = new THREE.BoxGeometry(1, 0.07, 0.06)
     for (const side of [-1, 1]) {
       const drl = new THREE.Mesh(drlGeom, drlMat)
-      drl.position.set(side * 0.56, 0.6, 2.3)
+      drl.userData.side = side
       g.add(drl)
+      this.drlMeshes.push(drl)
       const projector = new THREE.Mesh(new THREE.CircleGeometry(0.09, 12), drlMat)
-      projector.position.set(side * 0.56, 0.48, 2.32)
+      projector.userData.side = side
       g.add(projector)
+      this.drlMeshes.push(projector)
     }
 
     g.add(this.glowLight)
     this.glowLight.position.set(0, 0.3, 0)
     this.scene.add(g)
+    this.fitCarFX()
+  }
+
+  /** Hug every bolt-on light/FX to the CURRENT model's measured body. */
+  private fitCarFX(): void {
+    const { halfW, frontZ, rearZ, topY } = this.carDims
+    if (this.tailStrip) {
+      this.tailStrip.scale.set(halfW * 1.5, 0.09, 0.05)
+      this.tailStrip.position.set(0, THREE.MathUtils.clamp(topY * 0.47, 0.55, 0.78), rearZ + 0.01)
+    }
+    this.flameL.position.set(-halfW * 0.47, 0.32, rearZ - 0.08)
+    this.flameR.position.set(halfW * 0.47, 0.32, rearZ - 0.08)
+    const drlY = THREE.MathUtils.clamp(topY * 0.44, 0.5, 0.66)
+    for (const m of this.drlMeshes) {
+      const side = m.userData.side as number
+      if ((m.geometry as THREE.BufferGeometry).type === 'CircleGeometry') {
+        m.position.set(side * halfW * 0.58, drlY * 0.82, frontZ - 0.005)
+      } else {
+        m.scale.x = halfW * 0.52
+        m.position.set(side * halfW * 0.58, drlY, frontZ - 0.02)
+      }
+    }
+    // rocker strips + headlights ride the sills / nose of THIS body
+    const sillX = halfW * 0.97
+    this.neonStrips.forEach((s, i) => s.position.set((i === 0 ? -1 : 1) * sillX, 0.14, (frontZ + rearZ) / 2 - 0.1))
+    this.headL.position.set(-halfW * 0.62, 0.62, frontZ - 0.05)
+    this.headR.position.set(halfW * 0.62, 0.62, frontZ - 0.05)
+    this.headSpot.position.set(0, Math.min(1.05, topY * 0.74), frontZ - 0.03)
   }
 
   private glowDisc: THREE.Mesh | null = null
@@ -6258,6 +6292,14 @@ export class GameEngine {
       if (m.isMesh) m.castShadow = true
     })
     this.carModel = cm
+    // Measure the normalized body so lights/FX hug THIS model, not the old one
+    this.carDims = {
+      halfW: ((bb.max.x - bb.min.x) * s) / 2,
+      frontZ: bb.max.z * s,
+      rearZ: bb.min.z * s,
+      topY: (bb.max.y - bb.min.y) * s,
+    }
+    this.fitCarFX()
     this.ensureDriver()
     // Damage fade works off baseBodyColor — a stolen ride fades from ITS paint
     this.baseBodyColor.setHex(body)
@@ -7465,7 +7507,7 @@ export class GameEngine {
     }
 
     // Brake / boost light feedback
-    this.taillightMat.color.setHex((effThr !== null ? effThr < -0.12 : down) && !frozen ? 0xff8899 : 0xcc2233)
+    this.taillightMat.color.setHex((effThr !== null ? effThr < -0.12 : down) && !frozen ? 0xff5566 : 0x9e1f30)
     this.flameL.visible = this.boosting
     this.flameR.visible = this.boosting
     if (this.boosting) {
