@@ -6239,7 +6239,7 @@ export class GameEngine {
       taxi: 'taxi',
       sport: 'sedan-sports',
     }
-    const model = this.stolen ? (modelByStyle[this.stolen.style] ?? 'sedan') : (skin.model ?? 'sedan-sports')
+    const model = this.stolen ? (modelByStyle[this.stolen.style] ?? 'sedan') : (skin.model ?? 'autobahn')
     const body = this.stolen?.color ?? skin.body
     if (this.carModel) {
       this.car.remove(this.carModel)
@@ -8051,6 +8051,22 @@ export class GameEngine {
       // gear — our hero fights unarmed (the punch clips are unarmed too)
       obj.traverse((o) => {
         if (/knife|crossbow|throwable/i.test(o.name)) o.visible = false
+      })
+    } else if (heroKind === 'hoodie') {
+      // The Hoodie guy's authored street fit already reads at night — keep his
+      // palette, just deepen the brights toward midnight-navy and add the
+      // faintest cyan trim glow so he stays OUR protagonist.
+      obj.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (!m.isMesh) return
+        const mat = (m.material as THREE.MeshStandardMaterial).clone()
+        if (mat.color) {
+          const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b
+          if (lum > 0.45) mat.color.lerp(new THREE.Color(0x1c2438), 0.4)
+          mat.metalness = Math.min(0.2, (mat.metalness ?? 0) + 0.1)
+          mat.roughness = Math.max(0.6, mat.roughness ?? 1)
+        }
+        m.material = mat
       })
     } else {
       obj.traverse((o) => {

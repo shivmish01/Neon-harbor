@@ -338,7 +338,9 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
   // a full walk/run/jump/punch/death set. The KayKit hooded rogue stays as
   // the fallback rig. Loaded on its own — never joins the crowd roster.
   let hero: GameAssets['hero'] = null
-  for (const file of ['man.glb', 'rogue-hooded.glb']) {
+  // Preference order: the Hoodie guy (street silhouette, 24 clips incl.
+  // punches/roll — BayDay's hero is a hoodie too) → Man → rogue fallback.
+  for (const file of ['hoodie.glb', 'man.glb', 'rogue-hooded.glb']) {
     try {
       const hg = await new Promise<{ scene: THREE.Object3D; clips: THREE.AnimationClip[] }>((resolve, reject) => {
         loader.load(
@@ -349,7 +351,7 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
         )
       })
       hero = { obj: hg.scene, clips: hg.clips }
-      hero.obj.userData.heroKind = file.startsWith('man') ? 'man' : 'rogue'
+      hero.obj.userData.heroKind = file.startsWith('hoodie') ? 'hoodie' : file.startsWith('man') ? 'man' : 'rogue'
       break
     } catch {
       /* try the next hero rig — crowd character takes over if all fail */

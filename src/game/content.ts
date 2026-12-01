@@ -14,7 +14,10 @@ export interface Skin {
   minLevel: number
   body: number // car paint color (hex)
   glow: number // underglow / trail color (hex)
-  model?: string // Kenney car-kit model id (default sedan-sports)
+  model?: string // car model id (default autobahn — realistic Grab3D sedan)
+  /** Optional per-skin handling override (merged over the model's feel). Lets
+      two paints share one model but drive differently (stock vs GT trim). */
+  feel?: Partial<CarFeel>
   vcId?: string // vplay.gg item id; undefined = not sold on vplay.gg
   earned?: boolean // prestige paint unlocked by in-game feats, never sold
 }
@@ -302,7 +305,7 @@ export const SKINS: Skin[] = [
   { id: 'metro',    name: 'Metro Sedan',    desc: 'Honest city sedan. Cheap, steady, everywhere.',   price: 350,  premium: false, minLevel: 1, body: 0x94a3b8, glow: 0x7dd3fc, model: 'sedan', vcId: 'skin.metro' },
   { id: 'apache',   name: 'Apache Muscle',  desc: 'V8 thunder. Tail-happy if you provoke it.',       price: 1400, premium: false, minLevel: 2, body: 0xb91c1c, glow: 0xf97316, model: 'muscle', vcId: 'skin.apache' },
   { id: 'dockside', name: 'Dockside Lowrider', desc: 'Low, slow, and prettier than your ex.',        price: 1200, premium: false, minLevel: 2, body: 0x7c3aed, glow: 0xf0abfc, model: 'lowrider', vcId: 'skin.dockside' },
-  { id: 'autobahn', name: 'Autobahn GT',    desc: 'German engineering. Autobahn manners.',           price: 1800, premium: false, minLevel: 3, body: 0xd1d5db, glow: 0x93c5fd, model: 'autobahn', vcId: 'skin.autobahn' },
+  { id: 'autobahn', name: 'Autobahn GT',    desc: 'German engineering. Autobahn manners.',           price: 1800, premium: false, minLevel: 3, body: 0xd1d5db, glow: 0x93c5fd, model: 'autobahn', feel: { top: 1.15, grip: 1.08, brake: 1.12 }, vcId: 'skin.autobahn' },
   { id: 'bavaria',  name: 'Bavaria Executive', desc: 'Boardroom outside, street racer inside.',      price: 1600, premium: false, minLevel: 3, body: 0x1e3a8a, glow: 0x60a5fa, model: 'bavaria', vcId: 'skin.bavaria' },
   { id: 'raid',     name: 'Rally Raid',     desc: 'Gravel-born. Corners are a suggestion.',          price: 2000, premium: false, minLevel: 3, body: 0xfacc15, glow: 0xfef08a, model: 'rally', vcId: 'skin.raid' },
   { id: 'trail',    name: 'Trailmark 4x4',  desc: 'Kerbs, sand, stairs — all the same to it.',       price: 1100, premium: false, minLevel: 2, body: 0x3f6212, glow: 0xa3e635, model: 'trailmark', vcId: 'skin.trail' },
@@ -338,16 +341,16 @@ const MODEL_FEEL: Record<string, Partial<CarFeel>> = {
   'limo':            { top: 1.0,  accel: 0.85, grip: 0.9,  steer: 0.75, brake: 0.95, drift: 0.8 },  // STRETCH: barge
   'rally':           { top: 1.05, accel: 1.08, grip: 1.1,  steer: 1.12, brake: 1.05, drift: 1.25 }, // gravel-born
   'trailmark':       { top: 0.95, accel: 0.95, grip: 0.95, steer: 0.9,  brake: 0.95, drift: 1.0 },  // 4x4
-  'autobahn':        { top: 1.15, accel: 1.0,  grip: 1.08, steer: 1.0,  brake: 1.12, drift: 0.9 },  // German GT
+  'autobahn':        {}, // default player car — balanced SENTINEL baseline
   'bavaria':         { top: 1.1,  accel: 1.05, grip: 1.04, steer: 1.06, brake: 1.08, drift: 1.0 },
   'voltdragon':      { top: 1.1,  accel: 1.28, grip: 1.02, steer: 1.0,  brake: 1.05, drift: 0.9 },  // EV instant torque
   'futureliner':     { top: 1.2,  accel: 1.12, grip: 0.96, steer: 1.02, brake: 1.05, drift: 1.05 },
   'police':          { top: 1.1,  accel: 1.1,  grip: 1.05, steer: 1.05, brake: 1.1,  drift: 1.0 },
 }
-/** Handling feel for a skin's model — every multiplier defaults to 1. */
+/** Handling feel for a skin: model archetype + optional per-skin override. */
 export function feelForSkin(skin: Skin | undefined): CarFeel {
   const m = skin?.model ? MODEL_FEEL[skin.model] : undefined
-  return m ? { ...FEEL_ONE, ...m } : FEEL_ONE
+  return { ...FEEL_ONE, ...(m ?? {}), ...(skin?.feel ?? {}) }
 }
 
 // ---------- ENVIRONMENT THEMES ----------

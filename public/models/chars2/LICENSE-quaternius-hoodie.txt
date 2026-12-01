@@ -1,0 +1,5 @@
+hoodie.glb — "Hoodie Character" by Quaternius
+Source: https://poly.pizza/m/gKLBoRsyKe
+License: CC0 / Public Domain (free for personal and commercial use)
+Downloaded: 2026-12-01
+Notes: 24 clips on the CharacterArmature rig (Idle, Walk, Run, Punch_L/R, Roll, Death, Wave...)
