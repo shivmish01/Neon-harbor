@@ -575,7 +575,7 @@ export class GameEngine {
   private crewBeacons: { district: string; group: THREE.Group; beamMat: THREE.MeshBasicMaterial; ringMat: THREE.MeshBasicMaterial; ownedPainted: boolean }[] = []
   private crewCars: { group: THREE.Group; pos: THREE.Vector3; heading: number; wp: THREE.Vector3; district: string; bob: number; wpT: number; repainted: boolean }[] = []
   private crewWorldCd = 0
-  private smoke: { sprite: THREE.Sprite; life: number; max: number }[] = []
+  private smoke: { sprite: THREE.Sprite; life: number; max: number; size0: number; opacity0: number }[] = []
 
   // Street cred chain multiplier (legacy cash chain — small cash toasts)
   private chainCount = 0
@@ -5226,6 +5226,8 @@ export class GameEngine {
   private damageSmokeT = 0
   private damageWarned50 = false
   private damageWarned80 = false
+  private damageSparkT = 0
+  private damageFlameT = 0
   private damageCommitAt = 0
   private wrecked = false
   private wreckBurnT = 0
@@ -7389,7 +7391,41 @@ export class GameEngine {
         this.damageSmokeT = this.damage > 80 ? 0.12 : 0.32
         const hx = this.pos.x + Math.sin(this.heading) * 1.8
         const hz = this.pos.z + Math.cos(this.heading) * 1.8
-        this.emitPuff(hx, 1.2, hz, this.damage > 80 ? 0x1c1c20 : 0x555a63, this.damage > 80 ? 2.4 : 1.8, 1.5, false)
+        this.emitPuff(hx, 1.35, hz, this.damage > 80 ? 0x33373d : 0x555a63, this.damage > 80 ? 2.4 : 1.8, 1.5, false)
+      }
+      // 70%+: the engine bay spits sparks — white-hot cores with orange tails.
+      // 90%+: flame licks mix into the smoke. A dying car READS as dying.
+      if (this.damage >= 70) {
+        this.damageSparkT -= dt
+        if (this.damageSparkT <= 0) {
+          this.damageSparkT = 0.22 + Math.random() * 0.3
+          const hx = this.pos.x + Math.sin(this.heading) * 1.8
+          const hz = this.pos.z + Math.cos(this.heading) * 1.8
+          for (let i = 0; i < 3; i++) {
+            this.emitPuff(
+              hx + (Math.random() - 0.5) * 0.9, 1.0 + Math.random() * 0.5, hz + (Math.random() - 0.5) * 0.9,
+              Math.random() > 0.45 ? 0xfff3b0 : 0xff8c1a, 0.24 + Math.random() * 0.18, 0.16, true
+            )
+          }
+        }
+      }
+      if (this.damage >= 90) {
+        this.damageFlameT -= dt
+        if (this.damageFlameT <= 0) {
+          this.damageFlameT = 0.16 + Math.random() * 0.2
+          const hx = this.pos.x + Math.sin(this.heading) * 1.7
+          const hz = this.pos.z + Math.cos(this.heading) * 1.7
+          this.emitPuff(hx, 1.1 + Math.random() * 0.4, hz, Math.random() > 0.5 ? 0xff6a1a : 0xffd23d, 0.7 + Math.random() * 0.5, 0.4, true)
+        }
+      }
+      // 85%+: headlights flicker; 95%+: the left one dies. Restored on repair
+      // via applyDamageLook (which every repair path calls).
+      if (this.damage >= 85) {
+        const flick = Math.random() < 0.1 ? 0.12 : 1
+        this.headL.intensity = 42 * flick
+        this.headR.intensity = 42 * flick
+        this.headSpot.intensity = 60 * (Math.random() < 0.08 ? 0.25 : 1)
+        this.headL.visible = this.damage < 95 && !this.lowPower
       }
     }
     this.updateChaseSpotlight()
@@ -8089,6 +8125,15 @@ export class GameEngine {
     this.bodyMat.color.copy(faded)
     this.bodyMat.clearcoat = 1 - f * 0.75
     this.bodyMat.roughness = 0.2 + f * 0.55
+    // Headlights heal with the body — repairs restore full beams, and a car
+    // under 85% damage never flickers
+    if (this.damage < 85 && !this.wrecked) {
+      this.headL.intensity = 42
+      this.headR.intensity = 42
+      this.headSpot.intensity = 60
+      this.headL.visible = !this.lowPower
+      this.headR.visible = !this.lowPower
+    }
   }
 
   /** 100% damage: the car goes up in a fireball. Game over — tow it home. */
@@ -11983,7 +12028,7 @@ export class GameEngine {
       const sprite = new THREE.Sprite(mat)
       sprite.visible = false
       this.scene.add(sprite)
-      this.smoke.push({ sprite, life: 0, max: 0.7 })
+      this.smoke.push({ sprite, life: 0, max: 0.7, size0: 1, opacity0: 0.35 })
     }
   }
 
@@ -11992,13 +12037,15 @@ export class GameEngine {
     if (!slot) return
     slot.life = maxLife
     slot.max = maxLife
+    slot.size0 = size
+    slot.opacity0 = additive ? 0.9 : 0.55
     slot.sprite.visible = true
     slot.sprite.position.set(x, y, z)
     slot.sprite.scale.set(size, size, 1)
     const m = slot.sprite.material as THREE.SpriteMaterial
     m.color.setHex(color)
     m.blending = additive ? THREE.AdditiveBlending : THREE.NormalBlending
-    m.opacity = additive ? 0.9 : 0.35
+    m.opacity = slot.opacity0
   }
 
   private updateSmoke(dt: number): void {
@@ -12011,10 +12058,12 @@ export class GameEngine {
       }
       const t = s.life / s.max
       const m = s.sprite.material as THREE.SpriteMaterial
-      m.opacity = (m.blending === THREE.AdditiveBlending ? 0.9 : 0.35) * t
-      const grow = 1 + (1 - t) * 2.2
-      s.sprite.scale.set(s.sprite.scale.x * (1 + dt * 2), s.sprite.scale.y * (1 + dt * 2), 1)
-      void grow
+      m.opacity = s.opacity0 * t
+      // Bounded growth: puffs expand to ~2.4x their spawn size over their life
+      // (was an exponential per-frame multiply — puffs ballooned to 40x and
+      // faded into invisible haze, which is why damage smoke never read)
+      const g = s.size0 * (1 + (1 - t) * 1.4)
+      s.sprite.scale.set(g, g, 1)
       s.sprite.position.y += dt * 0.8
     }
   }
