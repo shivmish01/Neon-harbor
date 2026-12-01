@@ -788,6 +788,7 @@ export class GameEngine {
     this.spawnDrones()
     this.spawnTraffic()
     this.spawnRivals()
+    this.genServicePads()
     this.spawnPedestrians()
     this.spawnCrates()
     this.spawnPickups()
@@ -7341,6 +7342,7 @@ export class GameEngine {
     this.updateCar(dt)
     this.updateTraffic(dt)
     this.updateRivals(dt)
+    this.updateServicePads()
     this.updateRoadEvents(dt)
     this.updateCruisers(dt)
     this.updateCred(dt)
@@ -8877,6 +8879,132 @@ export class GameEngine {
   }
 
   // =============== TRAFFIC ===============
+  // =============== SERVICE PADS ===============
+  // Real places you drive THROUGH, BayDay-style: ⛽ nitro stops, 🔧 quick-fix
+  // bays, 🏪 24/7 marts. Non-physical lay-bys at the road edge — roll in slow
+  // and the service happens. Each pad has its own cooldown.
+  private servicePads: {
+    kind: 'gas' | 'fix' | 'mart'
+    label: string
+    pos: THREE.Vector3
+    mesh: THREE.Group
+    icon: THREE.Sprite
+    cdUntil: number
+    inside: boolean
+  }[] = []
+
+  private makePadIcon(emoji: string, label: string, colorCss: string): THREE.Sprite {
+    const c = document.createElement('canvas')
+    c.width = 192
+    c.height = 96
+    const x = c.getContext('2d')!
+    x.fillStyle = 'rgba(6,10,18,0.7)'
+    x.beginPath()
+    x.roundRect(24, 6, 144, 78, 14)
+    x.fill()
+    x.textAlign = 'center'
+    x.font = '34px system-ui, sans-serif'
+    x.fillText(emoji, 96, 44)
+    x.font = '900 16px system-ui, sans-serif'
+    x.fillStyle = colorCss
+    x.fillText(label, 96, 68)
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }))
+    sp.scale.set(3.2, 1.6, 1)
+    return sp
+  }
+
+  private genServicePads(): void {
+    const defs: { kind: 'gas' | 'fix' | 'mart'; label: string; emoji: string; color: number; x: number; z: number }[] = [
+      { kind: 'gas',  label: 'NITRO',    emoji: '⛽', color: 0xf59e0b, x: -60.8, z: 40 },
+      { kind: 'gas',  label: 'NITRO',    emoji: '⛽', color: 0xf59e0b, x: 148.8, z: -60 },
+      { kind: 'fix',  label: 'QUICK FIX', emoji: '🔧', color: 0x22d3ee, x: -60, z: 148.8 },
+      { kind: 'fix',  label: 'QUICK FIX', emoji: '🔧', color: 0x22d3ee, x: 60, z: -148.8 },
+      { kind: 'mart', label: '24/7',     emoji: '🏪', color: 0xa3e635, x: -27.2, z: -40 },
+      { kind: 'mart', label: '24/7',     emoji: '🏪', color: 0xa3e635, x: -148.8, z: 60 },
+    ]
+    for (const d of defs) {
+      const g = new THREE.Group()
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(2.2, 3.1, 28),
+        new THREE.MeshBasicMaterial({ color: d.color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+      )
+      ring.rotation.x = -Math.PI / 2
+      ring.position.y = 0.08
+      const disk = new THREE.Mesh(
+        new THREE.CircleGeometry(2.2, 24),
+        new THREE.MeshBasicMaterial({ color: d.color, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false })
+      )
+      disk.rotation.x = -Math.PI / 2
+      disk.position.y = 0.06
+      const icon = this.makePadIcon(d.emoji, d.label, `#${d.color.toString(16).padStart(6, '0')}`)
+      icon.position.set(0, 3.1, 0)
+      g.add(ring, disk, icon)
+      g.position.set(d.x, 0, d.z)
+      this.scene.add(g)
+      this.servicePads.push({ kind: d.kind, label: d.label, pos: new THREE.Vector3(d.x, 0, d.z), mesh: g, icon, cdUntil: 0, inside: false })
+    }
+  }
+
+  private updateServicePads(): void {
+    if (this.lastZoneId !== 'harbor') return
+    const slow = this.onFoot || this.vel.length() < 6
+    for (const p of this.servicePads) {
+      // idle pulse
+      const ring = p.mesh.children[0]
+      ring.scale.setScalar(1 + 0.12 * Math.sin(this.time * 2.6))
+      const d = Math.hypot(this.pos.x - p.pos.x, this.pos.z - p.pos.z)
+      const inPad = d < 3.6 && this.pos.y < 2
+      if (!inPad) { p.inside = false; continue }
+      if (p.inside || this.time < p.cdUntil) continue // edge-triggered + cooldown
+      if (!slow) {
+        if (this.time > this.rivalToastCd) {
+          this.rivalToastCd = this.time + 6
+          this.hooks.onToast(`${p.label} pad — roll in slow to use it`, 'info')
+        }
+        continue
+      }
+      p.inside = true
+      const save = this.hooks.getSave()
+      // Cash-first spend with bank fallback — same rule as the shop.
+      const pay = (amount: number): boolean => {
+        if (!this.spendCash(save, amount)) {
+          this.hooks.onToast(`Need $${amount} — take on more jobs!`, 'warn')
+          this.synth.denied()
+          return false
+        }
+        this.hooks.commit()
+        return true
+      }
+      if (p.kind === 'gas') {
+        if (this.boost >= 99) { this.hooks.onToast('⛽ Nitro already full', 'info'); p.cdUntil = this.time + 10; continue }
+        if (!pay(60)) { p.cdUntil = this.time + 10; continue }
+        this.boost = 100
+        this.synth.pickup()
+        this.hooks.onToast('⛽ NITRO TOPPED UP — $60', 'good')
+        p.cdUntil = this.time + 30
+      } else if (p.kind === 'fix') {
+        if (this.damage < 5) { this.hooks.onToast('🔧 Body is clean — nothing to patch', 'info'); p.cdUntil = this.time + 10; continue }
+        if (!pay(120)) { p.cdUntil = this.time + 10; continue }
+        this.damage = Math.max(0, this.damage - 25)
+        save.damage = Math.round(this.damage)
+        this.applyDamageLook()
+        this.hooks.commit()
+        this.synth.pickup()
+        this.hooks.onToast(`🔧 QUICK PATCH — body down to ${Math.round(this.damage)}% · $120`, 'good')
+        p.cdUntil = this.time + 30
+      } else {
+        const bonus = 45
+        save.cash += bonus
+        this.hooks.commit()
+        this.synth.pickup()
+        this.hooks.onToast(`🏪 24/7 — the till slipped you $${bonus}. Come back later.`, 'good')
+        p.cdUntil = this.time + 180
+      }
+    }
+  }
+
   private updateTraffic(dt: number): void {
     for (const t of this.traffic) {
       if (t.zone !== this.lastZoneId) continue
@@ -11243,11 +11371,16 @@ export class GameEngine {
 
   /** Points of interest for the city-map list panel: garage, live job beacons,
       unbeaten crew HQs and landmarks — each clickable to set a route. */
-  getMapPois(): { id: string; label: string; kind: 'garage' | 'job' | 'crew' | 'landmark'; x: number; z: number }[] {
+  getMapPois(): { id: string; label: string; kind: 'garage' | 'job' | 'crew' | 'landmark' | 'service'; x: number; z: number }[] {
     const save = this.hooks.getSave()
-    const out: { id: string; label: string; kind: 'garage' | 'job' | 'crew' | 'landmark'; x: number; z: number }[] = [
+    const out: { id: string; label: string; kind: 'garage' | 'job' | 'crew' | 'landmark' | 'service'; x: number; z: number }[] = [
       { id: 'garage', label: 'JOBS \u00b7 GARAGE', kind: 'garage', x: this.garagePos.x, z: this.garagePos.z },
     ]
+    // Service pads: the city's real places — nitro, quick fix, 24/7
+    const svcIcon = { gas: '⛽ NITRO', fix: '🔧 QUICK FIX', mart: '🏪 24/7' } as const
+    this.servicePads.forEach((p, i) => {
+      out.push({ id: `svc-${i}`, label: svcIcon[p.kind], kind: 'service', x: p.pos.x, z: p.pos.z })
+    })
     for (const mk of this.contractMarkers) {
       if (this.mission) break
       const jobLabel =
@@ -12287,6 +12420,45 @@ export class GameEngine {
         if (!p.beach && d2 > 130 * 130) this.streamPedNear(p)
       }
       const carSpeed = this.vel.length()
+      // Hit by the car: knocked flying, patrol alerted, cash fine. Checked
+      // BEFORE the panic dive — a dive can dodge a slow approach, but a car
+      // already on top of you connects (this used to be unreachable: the
+      // dive's `continue` skipped the hit check every time).
+      if (d2 < 2.1 && carSpeed > 4 && this.pos.y < 1.5) {
+        p.state = 1
+        p.ht = 0
+        const dir = this.vel.clone().setY(0).normalize()
+        p.hvx = dir.x * (3 + carSpeed * 0.35)
+        p.hvz = dir.z * (3 + carSpeed * 0.35)
+        p.hvy = 4.5
+        p.hspin = (Math.random() > 0.5 ? 1 : -1) * (4 + Math.random() * 4)
+        p.walk.stop()
+        p.idle?.stop()
+        p.pausing = false
+        this.lastHitKmh = Math.round(this.vel.length() * 3.6)
+        this.lastHitCause = 'a pedestrian'
+        this.vel.multiplyScalar(0.82)
+        this.shake = Math.min(this.shake + 0.35, 0.8)
+        // Chaos tax: clipping a pedestrian costs you — carried cash only.
+        // The garage bank is untouchable, which is exactly why you bank it.
+        const hitSave = this.hooks.getSave()
+        const pedFine = Math.min(80, Math.max(0, Math.round(hitSave.cash)))
+        if (pedFine > 0) {
+          hitSave.cash -= pedFine
+          this.hooks.commit()
+        }
+        const fineNote = pedFine > 0 ? ` −$${pedFine} fine` : ''
+        if (this.heatAllowed) {
+          this.heat = Math.min(5, this.heat + 1)
+          this.hooks.onToast(`You hit a pedestrian!${fineNote} · Patrol alerted (+1★)`, 'warn')
+        } else {
+          this.hooks.onToast(`You hit a pedestrian!${fineNote} — the Patrol won’t ignore that for long.`, 'warn')
+        }
+        this.synth.thud()
+        this.addDamage(3)
+        this.speakPanic(true)
+        continue
+      }
       // Sidewalk scatter: a fast car within ~5.5m means it's OFF the road
       // (sidewalks sit ~8.5m from the lane line) — pedestrians dive for it.
       if (p.panicT <= 0 && p.state === 0 && carSpeed > 6 && d2 < 30 && this.pos.y < 1.5) {
@@ -12312,6 +12484,20 @@ export class GameEngine {
         p.mesh.position.set(p.x, 0, p.z)
         p.mesh.rotation.y = Math.atan2(dx, dz)
         continue
+      }
+      // On foot: sprinting through a crowd shoulder-checks people aside —
+      // they stagger off your line with a startled look (BayDay sidewalk feel).
+      if (this.onFoot && this.footMesh) {
+        const fdx = p.x - this.footMesh.position.x
+        const fdz = p.z - this.footMesh.position.z
+        const fd2 = fdx * fdx + fdz * fdz
+        if (fd2 < 5.2 && this.footVel.length() > 5) {
+          const fd = Math.sqrt(fd2) || 1
+          p.x += (fdx / fd) * 4.5 * dt
+          p.z += (fdz / fd) * 4.5 * dt
+          p.glanceT = 0.9
+          p.pausing = false
+        }
       }
       let hold = false
       // Life behavior: pause and "check phone" at quiet spots, then move on
@@ -12392,32 +12578,6 @@ export class GameEngine {
       p.mesh.rotation.y = p.glanceT > 0
         ? Math.atan2(dx, dz)
         : p.axis === 'x' ? (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (p.dir > 0 ? 0 : Math.PI)
-      // Hit by the car: knocked flying, patrol alerted
-      if (d2 < 2.1 && carSpeed > 4 && this.pos.y < 1.5) {
-        p.state = 1
-        p.ht = 0
-        const dir = this.vel.clone().setY(0).normalize()
-        p.hvx = dir.x * (3 + carSpeed * 0.35)
-        p.hvz = dir.z * (3 + carSpeed * 0.35)
-        p.hvy = 4.5
-        p.hspin = (Math.random() > 0.5 ? 1 : -1) * (4 + Math.random() * 4)
-        p.walk.stop()
-        p.idle?.stop()
-        p.pausing = false
-        this.lastHitKmh = Math.round(this.vel.length() * 3.6)
-        this.lastHitCause = 'a pedestrian'
-        this.vel.multiplyScalar(0.82)
-        this.shake = Math.min(this.shake + 0.35, 0.8)
-        if (this.heatAllowed) {
-          this.heat = Math.min(5, this.heat + 1)
-          this.hooks.onToast('You hit a pedestrian! Patrol alerted (+1★)', 'warn')
-        } else {
-          this.hooks.onToast('You hit a pedestrian! Watch it — the Patrol won’t ignore that for long.', 'warn')
-        }
-        this.synth.thud()
-        this.addDamage(3)
-        this.speakPanic(true)
-      }
     }
   }
 

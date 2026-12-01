@@ -948,6 +948,21 @@ export default function App() {
     pushToast(`${def.icon} ${def.name} Lv${lv + 1} installed!`, 'good')
   }
 
+  // Bank teller: manual deposit/withdraw — the auto-bank above $500 stays,
+  // but the player can move any amount deliberately, like BayDay's ATM.
+  const bankMove = (dir: 'in' | 'out', amount: number) => {
+    const s = saveRef.current
+    const moved = dir === 'in' ? Math.min(amount, s.cash) : Math.min(amount, s.bank)
+    if (moved <= 0) {
+      pushToast(dir === 'in' ? 'No cash on you to deposit' : 'The account is empty', 'warn')
+      return
+    }
+    if (dir === 'in') { s.cash -= moved; s.bank += moved } else { s.bank -= moved; s.cash += moved }
+    engineRef.current?.playBuy()
+    commit()
+    pushToast(dir === 'in' ? `🏦 Deposited $${moved.toLocaleString()} — safe from fines` : `💵 Withdrew $${moved.toLocaleString()} — carry it careful`, 'good')
+  }
+
   // VCoin quick-buy: vplay.gg shows its own confirm sheet and owns the ledger.
   const buyVc = async (id: string, vcId: string) => {
     const engine = engineRef.current
@@ -2515,6 +2530,7 @@ export default function App() {
                       poi.kind === 'garage' ? 'bg-emerald-600/90 text-white'
                       : poi.kind === 'job' ? 'bg-cyan-600/90 text-white'
                       : poi.kind === 'crew' ? 'bg-amber-600/90 text-white'
+                      : poi.kind === 'service' ? 'bg-teal-600/90 text-white'
                       : 'bg-violet-700/90 text-white'
                     }`}
                   >
@@ -2529,6 +2545,13 @@ export default function App() {
                     ✕ CLEAR ROUTE
                   </button>
                 )}
+                <button
+                  onClick={() => { engineRef.current?.resetToRoad(); setOverlay(null) }}
+                  className="px-2 py-1 rounded-full bg-slate-600/90 text-white text-[10px] font-bold"
+                  title="Free unstick — snap back onto the nearest road"
+                >
+                  ⟲ RESPAWN
+                </button>
               </div>
             </div>
           </div>
@@ -2552,6 +2575,7 @@ export default function App() {
                       poi.kind === 'garage' ? 'border-emerald-400/70 text-emerald-200 hover:bg-emerald-400/20'
                       : poi.kind === 'job' ? 'border-cyan-400/70 text-cyan-200 hover:bg-cyan-400/20'
                       : poi.kind === 'crew' ? 'border-amber-400/70 text-amber-200 hover:bg-amber-400/20'
+                      : poi.kind === 'service' ? 'border-teal-400/70 text-teal-200 hover:bg-teal-400/20'
                       : 'border-violet-400/70 text-violet-200 hover:bg-violet-400/20'
                     }`}
                   >
@@ -2566,6 +2590,13 @@ export default function App() {
                     ✕ CLEAR ROUTE
                   </button>
                 )}
+                <button
+                  onClick={() => { engineRef.current?.resetToRoad(); setOverlay(null) }}
+                  className="px-3 py-1.5 rounded-full border border-slate-400/70 text-slate-200 text-xs font-bold hover:bg-slate-400/20"
+                  title="Free unstick — snap back onto the nearest road"
+                >
+                  ⟲ RESPAWN
+                </button>
               </div>
               <button
                 onClick={() => setOverlay(null)}
@@ -2774,6 +2805,47 @@ export default function App() {
                 )}
               </div>
               <button onClick={() => setOverlay(null)} className="text-slate-400 hover:text-white text-xl">✕</button>
+            </div>
+
+            {/* BANK TELLER — BayDay's ATM: move money deliberately. Carried cash
+                is what fines bite; the bank is safe. Auto-deposit above $500
+                on arrival still runs — this is the manual counter. */}
+            <div className="w-full mb-4 p-4 rounded-xl border border-emerald-400/40 bg-emerald-950/30">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-emerald-300 font-black tracking-widest text-sm">🏦 HARBOR BANK — TELLER</div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    On you <span className="text-emerald-300 font-bold">${save.cash.toLocaleString()}</span>
+                    <span className="mx-1.5 text-slate-600">·</span>
+                    Banked <span className="text-cyan-300 font-bold">${save.bank.toLocaleString()}</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[9px] tracking-widest text-slate-500 mr-0.5">DEPOSIT</span>
+                  {[100, 500].map((amt) => (
+                    <button key={`in${amt}`} onClick={() => bankMove('in', amt)} disabled={save.cash <= 0}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-black border border-emerald-400/60 text-emerald-200 hover:bg-emerald-400/15 disabled:opacity-35">
+                      +${amt}
+                    </button>
+                  ))}
+                  <button onClick={() => bankMove('in', save.cash)} disabled={save.cash <= 0}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-black border border-emerald-300 text-emerald-100 bg-emerald-500/15 hover:bg-emerald-400/25 disabled:opacity-35">
+                    ALL
+                  </button>
+                  <span className="text-[9px] tracking-widest text-slate-500 ml-2 mr-0.5">WITHDRAW</span>
+                  {[100, 500].map((amt) => (
+                    <button key={`out${amt}`} onClick={() => bankMove('out', amt)} disabled={save.bank <= 0}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-black border border-cyan-400/60 text-cyan-200 hover:bg-cyan-400/15 disabled:opacity-35">
+                      −${amt}
+                    </button>
+                  ))}
+                  <button onClick={() => bankMove('out', save.bank)} disabled={save.bank <= 0}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-black border border-cyan-300 text-cyan-100 bg-cyan-500/15 hover:bg-cyan-400/25 disabled:opacity-35">
+                    ALL
+                  </button>
+                </div>
+              </div>
+              <div className="text-[10px] text-slate-500 mt-2">Fines and repairs bite carried cash first — banked money is untouchable.</div>
             </div>
 
             {/* World Circuit (v2): broken-part repair — the named part, its live
