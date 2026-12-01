@@ -24,6 +24,8 @@ export class Synth {
   private rainLevel = 0
   private beachGain: GainNode | null = null
   private cityGain: GainNode | null = null
+  private skidGain: GainNode | null = null
+  private windGain: GainNode | null = null
   muted = false
 
   // Music rig
@@ -166,6 +168,37 @@ export class Synth {
     cityLp.connect(this.cityGain)
     this.cityGain.connect(this.sfxBus)
     citySrc.start()
+
+    // Tire screech — bandpassed noise, gain driven by slip angle. The single
+    // loudest "driving game" cue: corners and handbrake slides SING.
+    const skidSrc = this.ctx.createBufferSource()
+    skidSrc.buffer = buffer
+    skidSrc.loop = true
+    const skidBp = this.ctx.createBiquadFilter()
+    skidBp.type = 'bandpass'
+    skidBp.frequency.value = 1150
+    skidBp.Q.value = 2.2
+    this.skidGain = this.ctx.createGain()
+    this.skidGain.gain.value = 0
+    skidSrc.connect(skidBp)
+    skidBp.connect(this.skidGain)
+    this.skidGain.connect(this.sfxBus)
+    skidSrc.start()
+
+    // Speed wind — highpassed noise that swells past 80 km/h, so top speed
+    // FEELS fast even before the camera or the world tells you
+    const windSrc = this.ctx.createBufferSource()
+    windSrc.buffer = buffer
+    windSrc.loop = true
+    const windHp = this.ctx.createBiquadFilter()
+    windHp.type = 'highpass'
+    windHp.frequency.value = 1400
+    this.windGain = this.ctx.createGain()
+    this.windGain.gain.value = 0
+    windSrc.connect(windHp)
+    windHp.connect(this.windGain)
+    this.windGain.connect(this.sfxBus)
+    windSrc.start()
 
     this.startMusic()
   }
@@ -376,6 +409,22 @@ export class Synth {
     this.rainLevel = level
     if (!this.ctx || !this.rainGain) return
     this.rainGain.gain.linearRampToValueAtTime(level * 0.045, this.ctx.currentTime + 1.2)
+  }
+
+  /** Tire screech: slip01 = 0 glued … 1 full sideways. On asphalt only. */
+  updateSkid(slip01: number, onRoad: boolean): void {
+    if (!this.ctx || !this.skidGain) return
+    if (!Number.isFinite(slip01)) return
+    const v = onRoad ? Math.max(0, slip01 - 0.12) * 0.22 : 0
+    this.skidGain.gain.setTargetAtTime(Math.min(v, 0.16), this.ctx.currentTime, 0.06)
+  }
+
+  /** Wind rush: speed01 = 0 parked … 1 top speed. */
+  updateWind(speed01: number): void {
+    if (!this.ctx || !this.windGain) return
+    if (!Number.isFinite(speed01)) return
+    const v = Math.max(0, speed01 - 0.45) * 0.09
+    this.windGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.2)
   }
 
   private blip(freq: number, dur: number, type: OscillatorType, vol: number, when = 0, slideTo?: number): void {

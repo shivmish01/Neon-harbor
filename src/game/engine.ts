@@ -1920,6 +1920,10 @@ export class GameEngine {
     const busStops: Spot[] = []
     const kiosks: Spot[] = []
     const planters: Spot[] = []
+    // Blade signs: neon lightboxes mounted perpendicular on building faces, so
+    // a driver reads them down the street — the Tokyo/Hong-Kong night look.
+    // Each entry also carries which design (0..5) and how high it hangs.
+    const neonSigns: { x: number; z: number; rot: number; d: number; y: number }[] = []
     const gx = blockOrigin(GARAGE_I) + BLOCK / 2
     const gz = blockOrigin(GARAGE_J) + BLOCK / 2
     const nearGarage = (x: number, z: number) => Math.abs(x - gx) < 26 && Math.abs(z - gz) < 26
@@ -1952,6 +1956,19 @@ export class GameEngine {
         if (rand() < 0.16) {
           const x = c + off, z = a - 9
           if (!nearGarage(x, z)) planters.push({ x, z, rot: rand() * Math.PI })
+        }
+        // blade signs on building faces flanking both corridors
+        if (rand() < 0.3) {
+          const x = c - off - 1.4, z = a + rand() * 14 - 7
+          if (!nearGarage(x, z)) neonSigns.push({ x, z, rot: 0, d: Math.floor(rand() * 6), y: 3.4 + rand() * 3.2 })
+        }
+        if (rand() < 0.3) {
+          const x = a + rand() * 14 - 7, z = c + off + 1.4
+          if (!nearGarage(x, z)) neonSigns.push({ x, z, rot: Math.PI / 2, d: Math.floor(rand() * 6), y: 3.4 + rand() * 3.2 })
+        }
+        if (rand() < 0.22) {
+          const x = c + off + 1.4, z = a + rand() * 14 - 7
+          if (!nearGarage(x, z)) neonSigns.push({ x, z, rot: 0, d: Math.floor(rand() * 6), y: 3.4 + rand() * 3.2 })
         }
       }
     }
@@ -2045,6 +2062,54 @@ export class GameEngine {
     addKit('bus-stop', busStops, 3.2, 1.2)
     addKit('kiosk', kiosks, 2.6, 1.1)
     addKit('planter', planters, 1.3, 0.55)
+
+    // Neon blade signs — six shared designs, one InstancedMesh each (cheap:
+    // 6 draw calls for hundreds of signs). MeshBasicMaterial so they self-glow
+    // and bloom picks them up; mounted 3.4–6.6 m up, clear of traffic.
+    const signDesigns: { text: string; color: string }[] = [
+      { text: 'HOTEL', color: '#ff6aa7' },
+      { text: 'BAR', color: '#22d3ee' },
+      { text: '24H', color: '#ffe14d' },
+      { text: 'RAMEN', color: '#ff5544' },
+      { text: 'CLUB', color: '#c084fc' },
+      { text: 'PAWN', color: '#7de08a' },
+    ]
+    const bladeGeom = new THREE.PlaneGeometry(1.1, 2.9)
+    signDesigns.forEach((design, di) => {
+      const spotsD = neonSigns.filter((s) => s.d === di)
+      if (!spotsD.length) return
+      const c = document.createElement('canvas')
+      c.width = 96
+      c.height = 256
+      const g2 = c.getContext('2d')
+      if (!g2) return
+      g2.fillStyle = '#05070d'
+      g2.fillRect(0, 0, 96, 256)
+      g2.strokeStyle = design.color
+      g2.lineWidth = 5
+      g2.strokeRect(6, 6, 84, 244)
+      g2.font = 'bold 44px Arial'
+      g2.textAlign = 'center'
+      g2.textBaseline = 'middle'
+      g2.shadowColor = design.color
+      g2.shadowBlur = 16
+      g2.fillStyle = design.color
+      // vertical lettering — one glyph per line, the classic blade look
+      const chars = design.text.split('')
+      chars.forEach((ch, ci) => g2.fillText(ch, 48, 48 + ci * (160 / Math.max(chars.length - 1, 1))))
+      const tex = new THREE.CanvasTexture(c)
+      tex.anisotropy = 4
+      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })
+      const mesh = new THREE.InstancedMesh(bladeGeom, mat, spotsD.length)
+      spotsD.forEach((sp, i) => {
+        eu.set(0, sp.rot, 0)
+        q.setFromEuler(eu)
+        m4.compose(v3.set(sp.x, sp.y, sp.z), q, one)
+        mesh.setMatrixAt(i, m4)
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      this.scene.add(mesh)
+    })
   }
 
   /** Park blocks — real open green space: paths, tree clusters, benches,
@@ -7062,6 +7127,18 @@ export class GameEngine {
     const s01 = Math.min(this.vel.length() / (MAX_SPEED * BOOST_MULT), 1)
     this.synth.updateEngine(s01, this.boosting, dt)
     this.synth.updateSiren(this.heat >= 2.5 ? Math.min((this.heat - 2) / 3, 1) : 0, dt)
+    // Tire screech from real slip: heading-vs-velocity divergence, asphalt only
+    const spd = this.vel.length()
+    let slip01 = 0
+    if (spd > 3 && !this.onFoot) {
+      const velA = Math.atan2(this.vel.x, this.vel.z)
+      let sl = Math.abs(velA - this.heading)
+      while (sl > Math.PI) sl = Math.abs(sl - Math.PI * 2)
+      slip01 = Math.min(sl / (Math.PI / 3), 1) * Math.min(spd / 12, 1)
+    }
+    this.synth.updateSkid(slip01, this.isOnRoad(this.pos.x, this.pos.z))
+    this.synth.updateWind(this.onFoot ? 0 : s01)
+    this.updateStory(dt)
     // Adaptive soundtrack: patrol heat builds it, a clean getaway settles it
     this.synth.setMusicIntensity(
       this.heat > 0.2 ? Math.min(0.5 + this.heat * 0.12, 1) : this.boosting ? 0.3 : 0,
@@ -9041,6 +9118,15 @@ export class GameEngine {
       this.hooks.onToast(`Contract terms: ${mods.map((mod) => `${MOD_INFO[mod].chip} — ${MOD_INFO[mod].blurb}`).join(' · ')}`, 'info')
     }
     this.synth.checkpoint()
+    // Variety you can READ: modded contracts get their own names so the job
+    // board stops feeling like the same run with a number stapled on.
+    if (this.mission && mods.length > 0) {
+      const flavor: Partial<Record<ModId, string>> = {
+        rush: 'Rush', fragile: 'Fragile', hot: 'Hot', vip: 'VIP', clean: 'Clean',
+      }
+      const tag = mods.map((m) => flavor[m]).filter(Boolean).join(' · ')
+      if (tag) this.mission.name = `${tag} ${this.mission.name.replace(/ \d+$/, '')}`
+    }
   }
 
   /** A waiting passenger standing at the taxi pickup point (removed on pickup). */
@@ -9275,6 +9361,47 @@ export class GameEngine {
       this.hooks.onToast(`${crew.name}: ${job.step + 1}/${CREW_STEPS} beaten — next challenge: Pause › Districts & Crews`, 'info')
     }
     this.hooks.commit()
+  }
+
+  // ---------------- STORY THREAD (Mia) ----------------
+  // Short phone-text beats that turn systems into a story: who you are, who
+  // Mia is, what the crews want. Each beat fires exactly once (persisted in
+  // save.storySeen); queued beats arrive 8s apart so they read as a chat.
+  private storyQueue: string[] = []
+  private storyNextAt = 0
+  private storyTimer = 0
+
+  private beatMia(save: { storySeen: string[] }, id: string, text: string): void {
+    if (save.storySeen.includes(id) || this.storyQueue.some((b) => b.startsWith(id))) return
+    this.storyQueue.push(`${id}|${text}`)
+  }
+
+  private updateStory(dt: number): void {
+    if (this.attract) return
+    const save = this.hooks.getSave()
+    // deliver queued beats, spaced like incoming texts
+    if (this.storyQueue.length && this.time >= this.storyNextAt) {
+      const [id, text] = this.storyQueue.shift()!.split('|')
+      save.storySeen.push(id)
+      this.hooks.onToast(text, 'info')
+      this.synth.checkpoint() // soft message ping
+      this.storyNextAt = this.time + 8
+      this.hooks.commit()
+    }
+    this.storyTimer += dt
+    if (this.storyTimer < 1) return
+    this.storyTimer = 0
+    if (!save.tutorialDone) return
+    // Cold open — three texts establish the fantasy in 25 seconds
+    this.beatMia(save, 'intro1', '📱 MIA: "Fresh wheels in the harbor? I\'m Mia. I run the drivers out here."')
+    this.beatMia(save, 'intro2', '📱 MIA: "Colored beacons = work. Cash, rides, races. Keep the car in one piece."')
+    this.beatMia(save, 'intro3', '📱 MIA: "Five crews run the outer districts. Beat their challenges and the city answers to YOU."')
+    // progression pulse
+    if (save.level >= 3) this.beatMia(save, 'level3', '📱 MIA: "Word travels fast. The crews know your name now — expect harder tests."')
+    if (save.level >= 6) this.beatMia(save, 'level6', '📱 MIA: "You drive like the old legends. The harbor is starting to feel like yours."')
+    const owned = districtsOwned(save.crews)
+    if (owned >= 2) this.beatMia(save, 'twoDistricts', '📱 MIA: "Two districts down. The remaining crews are getting nervous — good."')
+    if (owned >= 3) this.beatMia(save, 'threeDistricts', '📱 MIA: "One more push. Take the city and no one here ever forgets your name."')
   }
 
   private clearMission(): void {

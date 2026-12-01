@@ -80,6 +80,8 @@ export interface SaveData {
   laps: number
   /** city zones the player has entered at least once (achievement + discovery) */
   zonesSeen: string[]
+  /** Story beats (Mia's thread) already shown — each fires exactly once. */
+  storySeen: string[]
   /** broken part id from the last WRECK (see BREAKDOWNS). Null = nothing broken.
       The part carries a driving penalty until the garage repairs it. */
   breakdown: string | null
@@ -129,6 +131,7 @@ export function defaultSave(): SaveData {
     worldKm: 0,
     laps: 0,
     zonesSeen: [],
+    storySeen: [],
     breakdown: null,
     settings: { quality: 'auto', brightness: 1, masterVol: 1, musicVol: 1, sfxVol: 1, camShake: true },
   }
