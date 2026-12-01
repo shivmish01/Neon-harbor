@@ -11222,34 +11222,39 @@ export class GameEngine {
     ctx.fillStyle = '#101a28' // city land
     ctx.fillRect(toPx(-HALF - ROAD), toPx(-HALF - ROAD), (SIZE + ROAD * 2) * scale, (SIZE + ROAD * 2) * scale)
 
-    // ---- roads: dark casing, then a light fill (BayDay night look) ----
+    // ---- roads: GTA-pause-map discipline — slimmer than the physical road,
+    // dark casing, soft slate fill. Roads must FRAME the blocks, not shout
+    // over them (full-width pale bands read as a board game, not a city).
     const rc = (k: number) => -HALF + k * CELL + ROAD / 2 // road centerline
     ctx.lineCap = 'butt'
     for (let k = 0; k <= N; k++) {
       const p = toPx(rc(k))
       ctx.strokeStyle = '#0a1220'
-      ctx.lineWidth = (ROAD + 2) * scale
+      ctx.lineWidth = (ROAD + 1) * scale * 0.72
       ctx.beginPath(); ctx.moveTo(p, toPx(-HALF)); ctx.lineTo(p, toPx(HALF)); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(toPx(-HALF), p); ctx.lineTo(toPx(HALF), p); ctx.stroke()
-      ctx.strokeStyle = '#7e8ea6'
-      ctx.lineWidth = ROAD * scale
+      ctx.strokeStyle = '#66758c'
+      ctx.lineWidth = ROAD * scale * 0.6
       ctx.beginPath(); ctx.moveTo(p, toPx(-HALF)); ctx.lineTo(p, toPx(HALF)); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(toPx(-HALF), p); ctx.lineTo(toPx(HALF), p); ctx.stroke()
     }
-    // the two central avenues — warm arterial amber
+    // the two central avenues — warm arterial amber, kept thinner than the
+    // casing so they glow instead of flooding the grid
     for (const c of [rc(4), rc(5)]) {
       const p = toPx(c)
-      ctx.strokeStyle = '#e8b93c'
-      ctx.lineWidth = ROAD * scale * 0.62
+      ctx.strokeStyle = 'rgba(217,164,65,0.85)'
+      ctx.lineWidth = ROAD * scale * 0.34
       ctx.beginPath(); ctx.moveTo(p, toPx(-HALF)); ctx.lineTo(p, toPx(HALF)); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(toPx(-HALF), p); ctx.lineTo(toPx(HALF), p); ctx.stroke()
     }
     // south bridge stub across the sand toward the lighthouse
-    ctx.strokeStyle = '#7e8ea6'
-    ctx.lineWidth = 16 * scale
+    ctx.strokeStyle = '#66758c'
+    ctx.lineWidth = 16 * scale * 0.7
     ctx.beginPath(); ctx.moveTo(toPx(0), toPx(HALF)); ctx.lineTo(toPx(0), toPx(HALF + 46)); ctx.stroke()
 
-    // ---- city blocks + subtle grid labels ----
+    // ---- city blocks + subtle grid labels. Each block gets a deterministic
+    // brightness jitter and an inset parcel line — the "hand-drawn city plan"
+    // texture that stops the map reading as flat colored tiles. ----
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     for (let i = 0; i < N; i++) {
@@ -11265,7 +11270,16 @@ export class GameEngine {
           : dk === 'construction' ? '#2b2620'
           : dk === 'london' ? '#221f26'
           : '#1a2436'
-        ctx.fillRect(toPx(blockOrigin(i)), toPx(blockOrigin(j)), BLOCK * scale, BLOCK * scale)
+        const bx = toPx(blockOrigin(i)), by = toPx(blockOrigin(j)), bw = BLOCK * scale
+        ctx.fillRect(bx, by, bw, bw)
+        // deterministic per-block lightness jitter
+        const jit = ((i * 7 + j * 13) % 5) - 2 // -2..2
+        ctx.fillStyle = jit > 0 ? `rgba(255,255,255,${jit * 0.016})` : `rgba(0,0,0,${-jit * 0.03})`
+        ctx.fillRect(bx, by, bw, bw)
+        // inset parcel line
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)'
+        ctx.lineWidth = 1
+        ctx.strokeRect(bx + bw * 0.14, by + bw * 0.14, bw * 0.72, bw * 0.72)
       }
       const c = toPx(blockOrigin(i) + BLOCK / 2)
       ctx.fillStyle = '#5b6b82'
@@ -11276,6 +11290,10 @@ export class GameEngine {
 
     // ---- districts: soft tints with light night labels + level locks ----
     const TINTS = ['rgba(34,211,238,0.14)', 'rgba(167,139,250,0.14)', 'rgba(74,222,128,0.14)', 'rgba(251,191,36,0.16)', 'rgba(244,114,182,0.14)']
+    // Label collision control: districts whose centers share a horizontal band
+    // get staggered up/down, and every pill shrinks to fit its district — no
+    // clipped, overlapping names (the #1 "unfinished" read on the old map).
+    const placed: { cx: number; cy: number }[] = []
     DISTRICTS.forEach((d, idx) => {
       const locked = save.level < d.minLevel
       const crew = crewFor(d.id)
@@ -11301,15 +11319,31 @@ export class GameEngine {
           : crew
             ? `${d.name.toUpperCase()} \u00b7 ${crew.name.toUpperCase()} ${crewRep(save.crews, d.id)}/${CREW_STEPS}`
             : d.name.toUpperCase()
-      ctx.font = `bold ${Math.max(S * 0.02, 9)}px system-ui, sans-serif`
-      const tw = ctx.measureText(label).width
+      // shrink-to-fit: never wider than 88% of the district
+      let labelFs = Math.max(S * 0.02, 9)
+      ctx.font = `bold ${labelFs}px system-ui, sans-serif`
+      let tw = ctx.measureText(label).width
+      while (tw > w * 0.88 && labelFs > 7) {
+        labelFs -= 1
+        ctx.font = `bold ${labelFs}px system-ui, sans-serif`
+        tw = ctx.measureText(label).width
+      }
+      // stagger away from any pill already placed in the same band
+      let cx = x + w / 2, cy = y + h / 2
+      const ph = Math.max(labelFs * 1.7, S * 0.024)
+      for (let tries = 0; tries < 4; tries++) {
+        const clash = placed.some((p) => Math.abs(p.cy - cy) < ph * 1.15 && Math.abs(p.cx - cx) < (tw + S * 0.02) * 0.5 + S * 0.06)
+        if (!clash) break
+        cy += (tries % 2 === 0 ? -1 : 1) * ph * 1.3 * (1 + Math.floor(tries / 2))
+      }
+      placed.push({ cx, cy })
       ctx.fillStyle = 'rgba(9,15,26,0.85)'
-      const pw = tw + S * 0.016, ph = S * 0.028
+      const pw = tw + S * 0.016
       ctx.beginPath()
-      ctx.roundRect(x + w / 2 - pw / 2, y + h / 2 - ph / 2, pw, ph, ph / 2)
+      ctx.roundRect(cx - pw / 2, cy - ph / 2, pw, ph, ph / 2)
       ctx.fill()
       ctx.fillStyle = locked ? '#ff8fa5' : '#dfe7f3'
-      ctx.fillText(label, x + w / 2, y + h / 2 + S * 0.001)
+      ctx.fillText(label, cx, cy + S * 0.001)
     })
 
     // ---- manual destination flag (BayDay pink) + pulsing ring ----
@@ -11476,10 +11510,23 @@ export class GameEngine {
     ctx.textAlign = 'left'
     ctx.fillText('\u2191 N', S * 0.045, S * 0.062)
     ctx.textAlign = 'center'
-    ctx.fillText('NIGHTHAWK \u2014 CITY MAP', S / 2, S * 0.965)
-    ctx.font = fs(0.018)
-    ctx.fillStyle = '#7c8aa0'
-    ctx.fillText('YOU \u25cf   JOBS \u25a0   MISSION \u25cf   SHARDS \u00b7   CRATES \u00b7   LANDMARKS \u25c6   PATROL \u25cf', S / 2, S * 0.985)
+    ctx.fillText('NIGHTHAWK \u2014 CITY MAP', S / 2, S * 0.962)
+    // Legend with true colors — a glance should decode the map, not decode text
+    const legend: [string, string][] = [
+      ['● YOU', '#ffffff'], ['■ JOBS', '#34a853'], ['● MISSION', '#ea4335'],
+      ['· SHARDS', '#22d3ee'], ['· CRATES', '#16a34a'], ['◆ LANDMARKS', '#9333ea'], ['● PATROL', '#dc2645'],
+    ]
+    ctx.font = fs(0.017)
+    const gap = S * 0.014
+    const totalW = legend.reduce((acc, [t]) => acc + ctx.measureText(t).width, 0) + gap * (legend.length - 1)
+    let lx = S / 2 - totalW / 2
+    ctx.textAlign = 'left'
+    for (const [t, c] of legend) {
+      ctx.fillStyle = c
+      ctx.fillText(t, lx, S * 0.985)
+      lx += ctx.measureText(t).width + gap
+    }
+    ctx.textAlign = 'center'
   }
 
   // =============== PUBLIC CONTROLS ===============

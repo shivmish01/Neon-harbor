@@ -2521,12 +2521,12 @@ export default function App() {
                 style={{ aspectRatio: '1 / 1' }}
                 onPointerDown={setDestFromMap}
               />
-              <div className="flex flex-wrap gap-1 p-1.5 bg-slate-900/95 border-t border-slate-700">
+              <div className="flex gap-1 p-1.5 bg-slate-900/95 border-t border-slate-700 overflow-x-auto flex-nowrap" style={{ scrollbarWidth: 'none' }}>
                 {engineRef.current?.getMapPois().map((poi) => (
                   <button
                     key={poi.id}
                     onClick={() => goPoi(poi)}
-                    className={`px-2 py-1 rounded-full text-[10px] font-bold ${
+                    className={`shrink-0 px-2 py-1 rounded-full text-[10px] font-bold ${
                       poi.kind === 'garage' ? 'bg-emerald-600/90 text-white'
                       : poi.kind === 'job' ? 'bg-cyan-600/90 text-white'
                       : poi.kind === 'crew' ? 'bg-amber-600/90 text-white'
