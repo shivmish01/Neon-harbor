@@ -1960,31 +1960,35 @@ export class GameEngine {
     for (let k = 0; k <= N; k++) {
       const c = -HALF + ROAD / 2 + k * CELL
       const off = ROAD / 2 + 1.5
+      // Furniture sits on the building side of the sidewalk (9.3m from the
+      // road centreline); pedestrians walk the kerbside lane at 8.5m, so the
+      // two never overlap — no more strolling through benches and kiosks.
+      const offF = ROAD / 2 + 2.3
       for (let a = -HALF + 16; a < HALF - 12; a += 22) {
         // one candidate per segment per corridor, rotated to face the road
         if (rand() < 0.38) {
-          const x = c - off, z = a + rand() * 8 - 4
+          const x = c - offF, z = a + rand() * 8 - 4
           if (!nearGarage(x, z)) (rand() < 0.5 ? benches : bins).push({ x, z, rot: Math.PI / 2 })
         }
         if (rand() < 0.3) {
-          const x = a + rand() * 8 - 4, z = c + off
+          const x = a + rand() * 8 - 4, z = c + offF
           if (!nearGarage(x, z)) (rand() < 0.4 ? hydrants : bins).push({ x, z, rot: rand() * Math.PI })
         }
         if (rand() < 0.28) {
-          const x = c + off, z = a + rand() * 8 - 4
+          const x = c + offF, z = a + rand() * 8 - 4
           if (!nearGarage(x, z)) (rand() < 0.55 ? bins : benches).push({ x, z, rot: -Math.PI / 2 })
         }
         // bigger street life: bus stops, news kiosks, planters — sparse
         if (rand() < 0.1) {
-          const x = c - off, z = a + 9
+          const x = c - offF, z = a + 9
           if (!nearGarage(x, z)) busStops.push({ x, z, rot: Math.PI / 2 })
         }
         if (rand() < 0.08) {
-          const x = a + 9, z = c + off
+          const x = a + 9, z = c + offF
           if (!nearGarage(x, z)) kiosks.push({ x, z, rot: Math.PI })
         }
         if (rand() < 0.16) {
-          const x = c + off, z = a - 9
+          const x = c + offF, z = a - 9
           if (!nearGarage(x, z)) planters.push({ x, z, rot: rand() * Math.PI })
         }
         // blade signs on building faces flanking both corridors
@@ -12507,6 +12511,17 @@ export class GameEngine {
         this.addDamage(3)
         this.speakPanic(true)
         continue
+      }
+      // Walk AROUND a parked or crawling car, never through it: when the car
+      // is slow, pedestrians inside its footprint ring get eased out radially
+      // so the crowd flows past the bodywork like a real street.
+      if (p.state === 0 && p.panicT <= 0 && carSpeed <= 4 && d2 < 5.8 && this.pos.y < 1.5) {
+        const d = Math.sqrt(d2) || 1
+        const push = (2.4 - d) * 3.5
+        if (push > 0) {
+          p.x += (dx / d) * push * dt
+          p.z += (dz / d) * push * dt
+        }
       }
       // Sidewalk scatter: a fast car within ~5.5m means it's OFF the road
       // (sidewalks sit ~8.5m from the lane line) — pedestrians dive for it.

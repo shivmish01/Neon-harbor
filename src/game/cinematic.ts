@@ -113,6 +113,16 @@ export const CinematicGradeShader = {
       // grain floor stays constant across brightness levels
       col *= uBrightness;
 
+      // Color grade — the film-stock step that turns a flat render into a
+      // finished frame: teal-shifted shadows, warm highlights, gentle S-curve.
+      // Subtle on purpose; the night sky must never crush to black.
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      vec3 shadowTint = vec3(0.95, 1.02, 1.09);
+      vec3 highTint = vec3(1.055, 1.0, 0.94);
+      col *= mix(shadowTint, highTint, smoothstep(0.08, 0.65, lum));
+      vec3 scurve = col * col * (3.0 - 2.0 * col);
+      col = mix(col, scurve, 0.16);
+
       // animated film grain — kills banding in the night sky
       float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 7.13) - 0.5;
       col += g * uGrain;
