@@ -47,11 +47,15 @@ export default function App() {
   // GTA-style phone: which app is open inside the phone overlay, and the
   // contacts feed (Mia / Garage / Dispatch react to what happens out there).
   const [phoneApp, setPhoneApp] = useState<null | 'jobs' | 'car' | 'msgs' | 'props'>(null)
+  // GTA weapon wheel (hold TAB on foot): open state + hovered sector
+  const [wheelOpen, setWheelOpen] = useState(false)
+  const [wheelHi, setWheelHi] = useState<string | null>(null)
+  const wheelHiRef = useRef<string | null>(null)
   const [phoneMsgs, setPhoneMsgs] = useState<{ from: string; text: string }[]>([
     { from: 'MIA', text: 'Welcome to the Harbor. Jobs pay cash — the Patrol pays attention.' },
     { from: 'THE FENCE', text: 'Word is the gold beacons pay best. LVL 3 and I can get you in.' },
   ])
-  const [shopTab, setShopTab] = useState<'skins' | 'themes' | 'upgrades' | 'garage'>('skins')
+  const [shopTab, setShopTab] = useState<'skins' | 'themes' | 'upgrades' | 'garage' | 'weapons'>('skins')
   // The car on the showroom turntable — follows the equipped skin until the
   // player taps another card.
   const [showSkinId, setShowSkinId] = useState<string | null>(null)
@@ -458,6 +462,18 @@ export default function App() {
           engineRef.current?.setPhotoMode(!m)
           return !m
         })
+      },
+      onWheel: (open) => {
+        if (screenRef.current !== 'game') return
+        if (open) {
+          wheelHiRef.current = saveRef.current.weapon
+          setWheelHi(saveRef.current.weapon)
+          setWheelOpen(true)
+        } else {
+          setWheelOpen(false)
+          const id = wheelHiRef.current
+          if (id) engineRef.current?.equipWeapon(id)
+        }
       },
     }, assets, gpsRef.current ?? undefined)
     // Quality watchdog — now on EVERY platform: it is the thermal safety net
@@ -980,6 +996,19 @@ export default function App() {
     pushToast(`${def.icon} ${def.name} Lv${lv + 1} installed!`, 'good')
   }
 
+  // Melee weapons (weapon wheel): engine owns the purchase (cash-then-bank,
+  // equips on buy, toasts); we just reflect success/failure.
+  const buyWeaponApp = (id: string) => {
+    const engine = engineRef.current
+    if (!engine) return
+    if (engine.buyWeapon(id)) {
+      engine.playBuy()
+    } else {
+      engine.playDenied()
+      pushToast('Not enough money — take on more jobs!', 'warn')
+    }
+  }
+
   // Bank teller: manual deposit/withdraw — the auto-bank above $500 stays,
   // but the player can move any amount deliberately, like BayDay's ATM.
   const bankMove = (dir: 'in' | 'out', amount: number) => {
@@ -1483,7 +1512,8 @@ export default function App() {
             {isTouch && (!overlay || overlay === 'map') && (
               <div className="flex gap-2 pointer-events-auto">
                 {(hud.onFoot || hud.speedKmh < 25) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter car" tap="f" small />}
-                {hud.onFoot && <TouchBtn engine={engineRef.current} label="👊" aria="Punch" tap="g" small />}
+                {hud.onFoot && <TouchBtn engine={engineRef.current} label={hud.weapon?.icon ?? '👊'} aria="Attack" tap="g" small />}
+                {hud.onFoot && <TouchBtn engine={engineRef.current} label="⇄" aria="Switch weapon" tap="q" small />}
                 {!hud.onFoot && <TouchBtn engine={engineRef.current} label="📻" aria="Radio" tap="y" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="⤴" aria="Jump" hold=" " small />}
                 {hud.property && (
@@ -1757,7 +1787,7 @@ export default function App() {
           {!isTouch && (
             <div className="absolute bottom-4 right-4 z-20 hud-panel text-[11px] text-slate-400 leading-relaxed">
               <b className="text-slate-200">WASD</b> drive · <b className="text-slate-200">SHIFT</b> nitro · <b className="text-slate-200">SPACE</b> handbrake · <b className="text-slate-200">R</b> unstuck<br />
-              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">U</b> home · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
+              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">U</b> home · <b className="text-slate-200">G</b> punch · <b className="text-slate-200">Q</b>/<b className="text-slate-200">TAB</b> weapon · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
             </div>
           )}
 
@@ -2847,6 +2877,68 @@ export default function App() {
         </div>
       )}
 
+      {/* ================= WEAPON WHEEL (hold TAB on foot) =================
+          GTA radial selector: pointer picks a sector, releasing TAB equips.
+          Clicking a sector equips immediately. */}
+      {wheelOpen && screen === 'game' && (() => {
+        const list = engineRef.current?.weaponsInfo() ?? []
+        const N = Math.max(list.length, 1)
+        return (
+          <div
+            className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
+            onPointerMove={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              const dx = e.clientX - r.left - r.width / 2
+              const dy = e.clientY - r.top - r.height / 2
+              if (Math.hypot(dx, dy) < 40) return
+              const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360
+              const idx = Math.round(deg / (360 / N)) % N
+              const id = list[idx]?.id
+              if (id && id !== wheelHiRef.current) {
+                wheelHiRef.current = id
+                setWheelHi(id)
+              }
+            }}
+            onClick={() => {
+              const id = wheelHiRef.current
+              if (id) engineRef.current?.equipWeapon(id)
+              if (engineRef.current) engineRef.current.wheelOpen = false
+              setWheelOpen(false)
+            }}
+          >
+            <div className="relative w-[300px] h-[300px] select-none">
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                {(() => {
+                  const cur = list.find((w) => w.id === wheelHi) ?? list.find((w) => w.equipped)
+                  return cur ? (
+                    <>
+                      <div className="text-3xl">{cur.icon}</div>
+                      <div className="text-xs font-black tracking-widest text-white mt-1">{cur.name}</div>
+                      <div className="text-[9px] text-slate-400 mt-0.5 max-w-[9rem]">{cur.owned ? cur.tag : `🔒 $${cur.price} — garage shop`}</div>
+                    </>
+                  ) : null
+                })()}
+                <div className="text-[8px] text-slate-500 mt-2 tracking-widest">RELEASE TAB TO EQUIP</div>
+              </div>
+              {list.map((w, i) => {
+                const deg = -90 + i * (360 / N)
+                const hi = wheelHi === w.id
+                return (
+                  <div
+                    key={w.id}
+                    className={`absolute left-1/2 top-1/2 w-16 h-16 -ml-8 -mt-8 rounded-full flex items-center justify-center text-2xl border-2 transition-all ${hi ? 'border-cyan-300 bg-cyan-400/20 shadow-[0_0_20px_rgba(34,211,238,0.5)]' : 'border-slate-600 bg-slate-900/80'} ${!w.owned ? 'opacity-40 grayscale' : ''}`}
+                    style={{ transform: `rotate(${deg}deg) translate(115px) rotate(${-deg}deg)` }}
+                  >
+                    {w.icon}
+                    {w.equipped && <span className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })()}
+
       {/* ================= PHONE (O) — GTA-style handset =================
           Remote jobs, car delivery and the contacts feed. Pauses the world
           like every modal overlay; Escape/O dismisses. */}
@@ -3168,6 +3260,7 @@ export default function App() {
               <button onClick={() => setShopTab('garage')} className={`shop-tab ${shopTab === 'garage' ? 'shop-tab-on' : ''}`}>🏁 MY GARAGE</button>
               <button onClick={() => setShopTab('themes')} className={`shop-tab ${shopTab === 'themes' ? 'shop-tab-on' : ''}`}>CITY THEMES</button>
               <button onClick={() => setShopTab('upgrades')} className={`shop-tab ${shopTab === 'upgrades' ? 'shop-tab-on' : ''}`}>UPGRADES</button>
+              <button onClick={() => setShopTab('weapons')} className={`shop-tab ${shopTab === 'weapons' ? 'shop-tab-on' : ''}`}>⚔️ MELEE</button>
             </div>
 
             {/* MY GARAGE — BayDay-style collection: every car in the game,
@@ -3260,6 +3353,43 @@ export default function App() {
                     </div>
                   )
                 })}
+              </div>
+            )}
+
+            {shopTab === 'weapons' && (
+              <div>
+                <div className="text-[10px] text-slate-500 mb-3 leading-snug">
+                  On-foot gear for the weapon wheel — hold <b className="text-slate-300">TAB</b> on foot to pick, <b className="text-slate-300">G</b> swings. Reach and knock grow with the weapon; swings get slower.
+                </div>
+                <div className="grid md:grid-cols-2 gap-3 mb-1">
+                  {(engineRef.current?.weaponsInfo() ?? []).map((w) => (
+                    <div key={w.id} className={`rounded-xl border p-4 flex flex-col ${w.equipped ? 'border-emerald-400/60 bg-emerald-950/20' : 'border-cyan-400/25 bg-slate-800/70'}`}>
+                      <div className="flex items-center justify-between">
+                        <div className="text-3xl">{w.icon}</div>
+                        {w.equipped && <span className="text-[9px] font-black tracking-widest text-emerald-300 border border-emerald-400/60 rounded-full px-2 py-0.5">EQUIPPED</span>}
+                      </div>
+                      <div className="text-white font-black tracking-wide mt-2">{w.name}</div>
+                      <div className="text-slate-400 text-xs mt-1 flex-1">{w.tag}</div>
+                      {w.owned ? (
+                        <button
+                          onClick={() => engineRef.current?.equipWeapon(w.id)}
+                          disabled={w.equipped}
+                          className="mt-3 w-full py-2 rounded-lg text-sm font-black border border-cyan-400 text-cyan-300 hover:bg-cyan-400/15 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {w.equipped ? 'IN HAND' : 'EQUIP'}
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => buyWeaponApp(w.id)}
+                          disabled={save.cash + save.bank < w.price}
+                          className="mt-3 w-full py-2 rounded-lg text-sm font-black border border-emerald-400 text-emerald-300 hover:bg-emerald-400/15 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          BUY — ${w.price.toLocaleString()}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 

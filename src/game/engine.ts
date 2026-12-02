@@ -67,6 +67,8 @@ export interface HudState {
   marker: { kind: string; mods: string[] } | null
   /** safehouse in door range (8 m) — HUD shows the contextual U button */
   property: { id: string; name: string; owned: boolean; action: 'buy' | 'sleep' } | null
+  /** equipped melee weapon — touch HUD shows the icon on the attack button */
+  weapon: { id: string; name: string; icon: string } | null
   /** crew boss in challenge range — press E for a street duel */
   rival: { name: string; crew: string; color: string; beaten: boolean } | null
   /** Night Shift goal set — null while the First Night guide is still running */
@@ -113,6 +115,8 @@ export interface EngineHooks {
   onPressE(): void
   onPauseToggle?(): void
   onPhotoToggle?(): void
+  /** Weapon wheel (hold TAB): open/close signal — App renders the radial UI. */
+  onWheel?(open: boolean): void
   /** one-time progress milestones for vplay.gg (deduped per save in App) */
   onMilestone?(id: string): void
   /** A leaderboard score for vplay.gg: daily = payout (higher wins), weekly = seconds (lower wins). */
@@ -150,6 +154,28 @@ const SAFEHOUSES: SafehouseDef[] = [
   { id: 'dock-loft', name: 'Dockside Loft', tag: 'Cheap door, quick cash', price: 900, income: 45, x: -HALF + ROAD / 2 + 5.5, z: -HALF + ROAD / 2 + 2 * CELL },
   { id: 'mid-flat', name: 'Midtown Flat', tag: 'Central, near every job', price: 1800, income: 85, x: -HALF + ROAD / 2 + 5 * CELL, z: -HALF + ROAD / 2 + 4 * CELL + 5.5 },
   { id: 'harbor-penthouse', name: 'Harbor Penthouse', tag: 'Top of the harbor', price: 3400, income: 160, x: -HALF + ROAD / 2 + 8 * CELL - 5.5, z: -HALF + ROAD / 2 + 8 * CELL },
+]
+
+// ---------- MELEE WEAPONS (weapon wheel) ----------
+// Bare fists are free forever; the rest are cash purchases at the garage shop.
+// Reach and knock scale the on-foot punch (G / 👊) — a longer, heavier swing
+// throws pedestrians further but swings slower. Hold TAB (wheel) or Q to
+// switch on the fly; touch gets the ⇄ cycle button.
+export interface WeaponDef {
+  id: string
+  name: string
+  icon: string
+  price: number
+  reach: number
+  knock: number // knockdown velocity multiplier
+  cd: number // seconds between swings
+  tag: string
+}
+const WEAPONS: WeaponDef[] = [
+  { id: 'fist', name: 'Bare Fists', icon: '👊', price: 0, reach: 2.5, knock: 1.0, cd: 0.6, tag: 'Free forever. Fast, light, quiet.' },
+  { id: 'pipe', name: 'Steel Pipe', icon: '🔧', price: 250, reach: 3.0, knock: 1.4, cd: 0.7, tag: 'Longer swing, harder landing.' },
+  { id: 'bat', name: 'Harbor Bat', icon: '🏏', price: 600, reach: 3.4, knock: 1.9, cd: 0.8, tag: 'Classic. Sends them flying.' },
+  { id: 'katana', name: 'Neon Katana', icon: '🗡️', price: 1400, reach: 3.8, knock: 2.6, cd: 0.9, tag: 'Slow, theatrical, devastating.' },
 ]
 
 const MAX_SPEED = 40 // m/s (~144 km/h)
@@ -644,6 +670,10 @@ export class GameEngine {
   private propMarkers: { def: SafehouseDef; glowMat: THREE.MeshBasicMaterial; ring: THREE.Mesh; group: THREE.Group }[] = []
   private nearProperty: SafehouseDef | null = null
   private propToastCd = 0
+
+  // =============== MELEE WEAPONS (wheel) ===============
+  /** Held-TAB radial selector is open (App renders it; engine only signals). */
+  wheelOpen = false
 
   constructor(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement, hooks: EngineHooks, assets: GameAssets, gps?: HTMLCanvasElement) {
     this.mmCanvas = minimap
@@ -7180,6 +7210,16 @@ export class GameEngine {
     if (k === 'u' && !this.paused && !this.attract && this.nearProperty) {
       this.interactProperty()
     }
+    // TAB (held) — GTA weapon wheel: opens the radial selector; keyup closes
+    // and the highlighted weapon equips. Guarded so auto-repeat opens once.
+    if (k === 'tab' && !this.wheelOpen && !this.paused && !this.attract && this.onFoot) {
+      this.wheelOpen = true
+      this.hooks.onWheel?.(true)
+    }
+    // Q — quick-switch to the next owned weapon (also the touch ⇄ button)
+    if (k === 'q' && !this.paused && !this.attract && this.onFoot) {
+      this.cycleWeapon()
+    }
     if (k === 'p' && !this.attract && !this.paused) this.hooks.onPhotoToggle?.()
     // 'h' horn: direct blast here (covers touchTap from the mobile HORN button);
     // the keys-set edge detect in updateCar covers held keys — hornCd dedupes.
@@ -7192,11 +7232,16 @@ export class GameEngine {
     // GTA street rule: G (or 👊 on touch) throws a punch on foot
     if (k === 'g' && !this.paused && !this.attract && this.onFoot) this.punch()
     if (k === 't' && !this.attract && !this.paused) this.skipTutorial()
-    if (['arrowup', 'arrowdown', ' '].includes(k)) e.preventDefault()
+    if (['arrowup', 'arrowdown', ' ', 'tab'].includes(k)) e.preventDefault()
   }
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.key.toLowerCase())
+    // TAB released — close the weapon wheel (App equips the highlighted slot)
+    if (e.key.toLowerCase() === 'tab' && this.wheelOpen) {
+      this.wheelOpen = false
+      this.hooks.onWheel?.(false)
+    }
   }
 
   // Mobile touch overlay: held buttons feed the same key set as the keyboard
@@ -8705,7 +8750,8 @@ export class GameEngine {
   punch(): void {
     if (!this.onFoot || this.attract || this.paused || this.busted || this.photoMode) return
     if (this.punchCd > 0) return
-    this.punchCd = 0.6
+    const wpn = this.currentWeapon()
+    this.punchCd = wpn.cd
     const mesh = this.footMesh
     if (!mesh) return
     // Swing animation (one shot, overlays the gait)
@@ -8722,16 +8768,16 @@ export class GameEngine {
       const dx = p.x - mesh.position.x
       const dz = p.z - mesh.position.z
       const d = Math.hypot(dx, dz)
-      if (d > 2.5 || d < 0.01) continue
+      if (d > wpn.reach || d < 0.01) continue
       // must be roughly in front of the swing
       const dot = (dx / d) * fx + (dz / d) * fz
       if (dot < 0.25) continue
-      // Same knockdown physics as a car hit, tuned for a fist
+      // Same knockdown physics as a car hit, scaled by the weapon's weight
       p.state = 1
       p.ht = 0
-      p.hvx = (dx / d) * 4.2
-      p.hvz = (dz / d) * 4.2
-      p.hvy = 3.6
+      p.hvx = (dx / d) * 4.2 * wpn.knock
+      p.hvz = (dz / d) * 4.2 * wpn.knock
+      p.hvy = 3.6 * wpn.knock
       p.hspin = (Math.random() > 0.5 ? 1 : -1) * (3 + Math.random() * 3)
       p.walk.stop()
       p.idle?.stop()
@@ -8742,11 +8788,11 @@ export class GameEngine {
     }
     if (hit) {
       this.synth.thud()
-      this.shake = Math.min(this.shake + 0.12, 0.5)
+      this.shake = Math.min(this.shake + 0.12 * wpn.knock, 0.5)
       this.speakPanic(true)
       if (this.heatAllowed) {
         this.heat = Math.min(5, this.heat + 0.5)
-        this.hooks.onToast('Assault in broad lamplight — the Patrol noticed (+½★)', 'warn')
+        this.hooks.onToast(`Assault with the ${wpn.name} — the Patrol noticed (+½★)`, 'warn')
       }
     } else {
       this.synth.jump() // whiff — a soft whoosh reads better than silence
@@ -10453,6 +10499,59 @@ export class GameEngine {
     return SAFEHOUSES.map((s) => ({ id: s.id, name: s.name, tag: s.tag, price: s.price, income: s.income, owned: save.properties.includes(s.id) }))
   }
 
+  // =============== MELEE WEAPONS (wheel) ===============
+  /** Currently equipped weapon (save-validated, always owned). */
+  currentWeapon(): WeaponDef {
+    const save = this.hooks.getSave()
+    return WEAPONS.find((w) => w.id === save.weapon) ?? WEAPONS[0]
+  }
+
+  /** Shop + wheel data: every weapon with owned/equipped flags. */
+  weaponsInfo(): { id: string; name: string; icon: string; price: number; tag: string; owned: boolean; equipped: boolean }[] {
+    const save = this.hooks.getSave()
+    return WEAPONS.map((w) => ({
+      id: w.id, name: w.name, icon: w.icon, price: w.price, tag: w.tag,
+      owned: save.weapons.includes(w.id), equipped: save.weapon === w.id,
+    }))
+  }
+
+  /** Garage-shop purchase: cash-then-bank like every other buy. */
+  buyWeapon(id: string): boolean {
+    const def = WEAPONS.find((w) => w.id === id)
+    if (!def) return false
+    const save = this.hooks.getSave()
+    if (save.weapons.includes(id)) return false
+    if (save.cash + save.bank < def.price) return false
+    const fromCash = Math.min(save.cash, def.price)
+    save.cash -= fromCash
+    save.bank -= def.price - fromCash
+    save.weapons.push(id)
+    save.weapon = id // buying equips — the wheel lights up immediately
+    this.hooks.commit()
+    this.hooks.onToast(`${def.icon} ${def.name} equipped — hold TAB for the wheel`, 'good')
+    this.synth.cash()
+    return true
+  }
+
+  /** Wheel/Q selection: only owned weapons equip. */
+  equipWeapon(id: string): void {
+    const save = this.hooks.getSave()
+    if (!save.weapons.includes(id) || save.weapon === id) return
+    save.weapon = id
+    this.hooks.commit()
+    const def = WEAPONS.find((w) => w.id === id)
+    if (def) this.hooks.onToast(`${def.icon} ${def.name}`, 'info')
+  }
+
+  /** Q / touch ⇄: rotate through owned weapons. */
+  cycleWeapon(): void {
+    const save = this.hooks.getSave()
+    const owned = WEAPONS.filter((w) => save.weapons.includes(w.id))
+    if (owned.length < 2) return
+    const idx = owned.findIndex((w) => w.id === save.weapon)
+    this.equipWeapon(owned[(idx + 1) % owned.length].id)
+  }
+
   // =============== NIGHT SHIFT (Phase 1, step 4) ===============
   // 3 small goals per set, no expiry — a 5-minute visit still finishes
   // something. All 3 done → cash 250×level + 500 XP + a fresh set.
@@ -11091,6 +11190,10 @@ export class GameEngine {
             action: save.properties.includes(this.nearProperty.id) ? ('sleep' as const) : ('buy' as const),
           }
         : null,
+      weapon: (() => {
+        const w = WEAPONS.find((x) => x.id === save.weapon) ?? WEAPONS[0]
+        return { id: w.id, name: w.name, icon: w.icon }
+      })(),
       rival: this.nearRival && !this.mission
         ? { name: this.nearRival.name, crew: this.nearRival.crew, color: this.nearRival.colorCss, beaten: save.rivalsBeaten?.includes(this.nearRival.id) ?? false }
         : null,

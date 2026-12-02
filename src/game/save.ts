@@ -94,6 +94,10 @@ export interface SaveData {
   /** Last in-game day rent was paid (floor(clockMin/1440)). Rollover pays all
       owned safehouses once per day. */
   rentDay: number
+  /** Owned melee weapon ids (see WEAPONS in engine). 'fist' is always owned. */
+  weapons: string[]
+  /** Currently equipped melee weapon id — the weapon wheel edits this. */
+  weapon: string
   /** Player settings (BayDay-parity settings screen, Phase A2). Deep-merged in
       loadSave so old saves gain the block without migration. */
   settings: {
@@ -145,6 +149,8 @@ export function defaultSave(): SaveData {
     breakdown: null,
     properties: [],
     rentDay: 0,
+    weapons: ['fist'],
+    weapon: 'fist',
     settings: { quality: 'auto', brightness: 1, masterVol: 1, musicVol: 1, sfxVol: 1, camShake: true },
   }
 }
@@ -186,6 +192,8 @@ export function loadSave(): SaveData {
       // Existing saves start collecting rent from their CURRENT day — never
       // retro-payouts for days that already passed before the feature existed.
       rentDay: parsed.rentDay ?? Math.floor((parsed.clockMin ?? 22 * 60) / 1440),
+      weapons: [...new Set(['fist', ...(parsed.weapons ?? [])])],
+      weapon: parsed.weapon ?? 'fist',
       settings: { ...base.settings, ...(parsed.settings ?? {}) },
     }
     // Legacy Early Access demo: fullAccess/legend granted everything locally.
@@ -200,6 +208,9 @@ export function loadSave(): SaveData {
     if (parsed.legend && !merged.owned.includes('aurora')) {
       // Aurora Prime is now earned in-game; old legend flag doesn't grant it
     }
+    // Equipped weapon must be owned — a corrupt/old save never leaves the
+    // wheel pointing at nothing.
+    if (!merged.weapons.includes(merged.weapon)) merged.weapon = 'fist'
     return merged
   } catch {
     return defaultSave()
