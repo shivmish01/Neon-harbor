@@ -22,7 +22,7 @@ import CarShowroom from './components/CarShowroom'
 import { getSkin } from './game/content'
 
 type Screen = 'boot' | 'menu' | 'game'
-type Overlay = null | 'shop' | 'jobs' | 'pause' | 'help' | 'progress' | 'map' | 'settings'
+type Overlay = null | 'shop' | 'jobs' | 'pause' | 'help' | 'progress' | 'map' | 'settings' | 'phone'
 
 interface Toast {
   id: number
@@ -44,6 +44,13 @@ const PHOTO_FILTERS = [
 export default function App() {
   const [screen, setScreen] = useState<Screen>('boot')
   const [overlay, setOverlay] = useState<Overlay>(null)
+  // GTA-style phone: which app is open inside the phone overlay, and the
+  // contacts feed (Mia / Garage / Dispatch react to what happens out there).
+  const [phoneApp, setPhoneApp] = useState<null | 'jobs' | 'car' | 'msgs'>(null)
+  const [phoneMsgs, setPhoneMsgs] = useState<{ from: string; text: string }[]>([
+    { from: 'MIA', text: 'Welcome to the Harbor. Jobs pay cash — the Patrol pays attention.' },
+    { from: 'THE FENCE', text: 'Word is the gold beacons pay best. LVL 3 and I can get you in.' },
+  ])
   const [shopTab, setShopTab] = useState<'skins' | 'themes' | 'upgrades' | 'garage'>('skins')
   // The car on the showroom turntable — follows the equipped skin until the
   // player taps another card.
@@ -413,12 +420,14 @@ export default function App() {
       onToast: (msg, kind) => pushToast(msg, kind),
       onBusted: () => {
         setBustedFlash(true)
+        setPhoneMsgs((m) => [{ from: 'DISPATCH', text: 'Booked again. Fines hit your pocket — bank the cash next time.' }, ...m].slice(0, 8))
         // booking card reads for ~4s, then the engine has already released
         // you at the garage
         window.setTimeout(() => setBustedFlash(false), 4000)
       },
       onWrecked: () => {
         setWreckFlash(true)
+        setPhoneMsgs((m) => [{ from: 'GARAGE', text: 'She is back on the lift. That dent is going to cost you.' }, ...m].slice(0, 8))
         window.setTimeout(() => setWreckFlash(false), 2200)
       },
       onZoneEntered: (zoneId) => {
@@ -432,6 +441,7 @@ export default function App() {
       onScore: (board, key, value) => { if (vplayRef.current?.mode === 'vplay') VPlay.score(board, key, value) },
       onMissionDone: (name, reward) => {
         pushToast(`${name} complete!  +$${reward}`, 'good')
+        setPhoneMsgs((m) => [{ from: 'MIA', text: `Nice run — $${reward} paid. Keep the car shiny side up.` }, ...m].slice(0, 8))
         setWinBanner({ name, reward })
         window.setTimeout(() => setWinBanner((w) => (w && w.name === name ? null : w)), 10000)
       },
@@ -702,7 +712,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (screenRef.current !== 'game') return
-      setOverlay((o) => (o === 'map' || o === 'settings' ? null : o === null ? 'pause' : o === 'pause' ? null : o))
+      setOverlay((o) => (o === 'map' || o === 'settings' || o === 'phone' ? null : o === null ? 'pause' : o === 'pause' ? null : o))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -718,6 +728,24 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  // O opens the phone (GTA-style: jobs, car delivery, contacts)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'o' && e.key !== 'O') return
+      if (screenRef.current !== 'game') return
+      setOverlay((o) => {
+        if (o === null) { setPhoneApp(null); return 'phone' }
+        return o === 'phone' ? null : o
+      })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  // Closing the phone always lands back on the home screen next time
+  useEffect(() => {
+    if (overlay !== 'phone') setPhoneApp(null)
+  }, [overlay])
 
   // Cleanup on unmount
   useEffect(() => {
@@ -1460,6 +1488,7 @@ export default function App() {
                 {(hud.nearGarage || hud.marker || hud.rival) && <TouchBtn engine={engineRef.current} label="E" aria="Accept job" tap="e" small />}
                 {hud.stuck && <TouchBtn engine={engineRef.current} label={<IcoReset />} aria="Reset car" tap="r" small />}
                 <button onClick={() => setOverlay(overlay === 'map' ? null : 'map')} className="touch-btn touch-btn-sm" aria-label="Map"><IcoMap /></button>
+                <button onClick={() => setOverlay((o) => (o === 'phone' ? null : 'phone'))} className="touch-btn touch-btn-sm" aria-label="Phone">📱</button>
                 <TouchBtn engine={engineRef.current} label={<IcoHorn />} aria="Horn" tap="h" small />
               </div>
             )}
@@ -1718,7 +1747,7 @@ export default function App() {
           {!isTouch && (
             <div className="absolute bottom-4 right-4 z-20 hud-panel text-[11px] text-slate-400 leading-relaxed">
               <b className="text-slate-200">WASD</b> drive · <b className="text-slate-200">SHIFT</b> nitro · <b className="text-slate-200">SPACE</b> handbrake · <b className="text-slate-200">R</b> unstuck<br />
-              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
+              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
             </div>
           )}
 
@@ -2803,6 +2832,119 @@ export default function App() {
               >
                 Abandon current job ({hud.mission.name})
               </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= PHONE (O) — GTA-style handset =================
+          Remote jobs, car delivery and the contacts feed. Pauses the world
+          like every modal overlay; Escape/O dismisses. */}
+      {overlay === 'phone' && screen === 'game' && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setOverlay(null)}>
+          <div
+            className="w-[22rem] max-w-[92vw] rounded-[1.8rem] border border-slate-600 bg-slate-950/95 p-4 shadow-[0_0_50px_rgba(34,211,238,0.2)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* status bar */}
+            <div className="flex items-center justify-between border-b border-slate-800 px-2 pb-2">
+              <span className="text-[10px] font-black tracking-[0.25em] text-slate-400">NIGHTHAWK OS</span>
+              <span className="text-[10px] font-bold text-cyan-300">{hud?.clock ?? ''}</span>
+              <button onClick={() => setOverlay(null)} className="text-slate-500 hover:text-white text-sm" aria-label="Close phone">✕</button>
+            </div>
+
+            {phoneApp === null && (
+              <div className="grid grid-cols-3 gap-3 py-5">
+                <button onClick={() => setPhoneApp('jobs')} className="rounded-2xl bg-cyan-600/20 border border-cyan-400/40 p-3 text-center hover:bg-cyan-600/30">
+                  <div className="text-2xl">📋</div>
+                  <div className="mt-1 text-[10px] font-black tracking-widest text-cyan-200">JOBS</div>
+                </button>
+                <button onClick={() => setPhoneApp('car')} className="rounded-2xl bg-emerald-600/20 border border-emerald-400/40 p-3 text-center hover:bg-emerald-600/30">
+                  <div className="text-2xl">🚗</div>
+                  <div className="mt-1 text-[10px] font-black tracking-widest text-emerald-200">MY CAR</div>
+                </button>
+                <button onClick={() => setPhoneApp('msgs')} className="relative rounded-2xl bg-amber-600/20 border border-amber-400/40 p-3 text-center hover:bg-amber-600/30">
+                  <div className="text-2xl">✉️</div>
+                  <div className="mt-1 text-[10px] font-black tracking-widest text-amber-200">MESSAGES</div>
+                  {phoneMsgs.length > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[9px] font-black text-white">{Math.min(phoneMsgs.length, 9)}</span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {phoneApp === 'jobs' && (
+              <div className="py-3">
+                <button onClick={() => setPhoneApp(null)} className="mb-2 text-[10px] font-bold text-slate-400 hover:text-white">‹ BACK</button>
+                {hud?.mission && (
+                  <div className="mb-2 rounded-lg border border-rose-400/40 bg-rose-950/30 px-3 py-1.5 text-[10px] text-rose-200">
+                    A job is running ({hud.mission.name}) — starting a new one abandons it.
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  {([
+                    { kind: 'delivery', icon: '📦', label: 'Courier Run', pay: '~$200–600', cls: 'text-cyan-300' },
+                    { kind: 'taxi', icon: '🚕', label: 'Taxi Fare', pay: '~$250–550', cls: 'text-amber-300' },
+                    { kind: 'race', icon: '🏁', label: 'Harbor GP', pay: '~$380+', cls: 'text-pink-300' },
+                    { kind: 'getaway', icon: '🚨', label: 'Getaway', pay: '~$700', cls: 'text-red-300' },
+                    { kind: 'heist', icon: '🎯', label: 'Harbor Heist', pay: '~$1,000+', cls: 'text-yellow-300', locked: save.level < 3 },
+                  ] as const).map((j) => (
+                    <button
+                      key={j.kind}
+                      disabled={'locked' in j && j.locked}
+                      onClick={() => { engineRef.current?.startMission(j.kind); setOverlay(null) }}
+                      className={`flex w-full items-center justify-between rounded-xl border border-slate-700 bg-slate-900/80 px-3 py-2 text-left hover:border-slate-500 ${'locked' in j && j.locked ? 'opacity-40 cursor-not-allowed' : ''}`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className="text-lg">{j.icon}</span>
+                        <span className={`text-xs font-black tracking-wider ${j.cls}`}>{j.label}</span>
+                      </span>
+                      <span className="text-[10px] font-bold text-emerald-400">{'locked' in j && j.locked ? '🔒 LVL 3' : j.pay}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {phoneApp === 'car' && (
+              <div className="py-3">
+                <button onClick={() => setPhoneApp(null)} className="mb-2 text-[10px] font-bold text-slate-400 hover:text-white">‹ BACK</button>
+                <button
+                  disabled={!hud?.onFoot}
+                  onClick={() => { if (engineRef.current?.deliverCar()) setOverlay(null) }}
+                  className={`flex w-full items-center justify-between rounded-xl border border-emerald-400/40 bg-emerald-950/30 px-3 py-2.5 text-left ${!hud?.onFoot ? 'opacity-40 cursor-not-allowed' : 'hover:bg-emerald-900/30'}`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="text-lg">🚗</span>
+                    <span className="text-xs font-black tracking-wider text-emerald-200">DELIVER MY CAR</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400">{hud?.onFoot ? 'VALET' : 'ON FOOT ONLY'}</span>
+                </button>
+                <button
+                  onClick={() => { engineRef.current?.resetToRoad(); setOverlay(null) }}
+                  className="mt-1.5 flex w-full items-center justify-between rounded-xl border border-slate-600 bg-slate-900/80 px-3 py-2.5 text-left hover:border-slate-500"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="text-lg">⟲</span>
+                    <span className="text-xs font-black tracking-wider text-slate-200">RESPAWN TO ROAD</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400">FREE</span>
+                </button>
+              </div>
+            )}
+
+            {phoneApp === 'msgs' && (
+              <div className="py-3">
+                <button onClick={() => setPhoneApp(null)} className="mb-2 text-[10px] font-bold text-slate-400 hover:text-white">‹ BACK</button>
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {phoneMsgs.map((m, i) => (
+                    <div key={i} className="rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2">
+                      <div className="text-[10px] font-black tracking-widest text-amber-300">{m.from}</div>
+                      <div className="mt-0.5 text-xs leading-snug text-slate-300">{m.text}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         </div>

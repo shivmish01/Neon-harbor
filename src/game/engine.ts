@@ -7053,6 +7053,24 @@ export class GameEngine {
 
   // =============== INPUT ===============
   /** Unstick: snap the car onto the nearest road center, aligned to the lane. */
+  /** Phone "deliver my car": park the car on the nearest road corridor to the
+      on-foot player, GTA valet-style. Returns false when not applicable. */
+  deliverCar(): boolean {
+    if (!this.onFoot || !this.footMesh || this.attract || this.paused || this.busted) return false
+    const fp = this.footMesh.position
+    const kx = THREE.MathUtils.clamp(Math.round((fp.x + HALF - ROAD / 2) / CELL), 0, N)
+    const kz = THREE.MathUtils.clamp(Math.round((fp.z + HALF - ROAD / 2) / CELL), 0, N)
+    const cx = -HALF + ROAD / 2 + kx * CELL
+    const cz = -HALF + ROAD / 2 + kz * CELL
+    // whichever corridor is closer to the player gets the car
+    const useX = Math.abs(fp.x - cx) <= Math.abs(fp.z - cz)
+    this.pos.set(useX ? cx : fp.x, 0, useX ? fp.z : cz)
+    this.heading = useX ? Math.PI / 2 : 0
+    this.vel.set(0, 0, 0)
+    this.hooks.onToast('🚗 Valet drop — your ride is around the corner', 'info')
+    return true
+  }
+
   resetToRoad(): void {    const kx = THREE.MathUtils.clamp(Math.round((this.pos.x + HALF - ROAD / 2) / CELL), 0, N)
     const kz = THREE.MathUtils.clamp(Math.round((this.pos.z + HALF - ROAD / 2) / CELL), 0, N)
     const cx = -HALF + ROAD / 2 + kx * CELL
