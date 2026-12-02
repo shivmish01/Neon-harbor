@@ -17,6 +17,7 @@ import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, di
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
 import { Synth } from './audio'
 import { cloneCar, cloneCharacter, cloneHero, charMeasure, CITY_BY_KIND, type GameAssets } from './assets'
+import type { GameBridge, BridgeEvent } from '../bridge/GameBridge'
 
 // ---------- Public types shared with the React UI ----------
 export interface HudMission {
@@ -7377,6 +7378,8 @@ export class GameEngine {
     this.updateWorldCircuit(dt)
     this.updateDronesAndHeat(dt)
     this.updateEscalation(dt)
+    // GameBridge: external modules (phone, radio, real estate) tick with the sim
+    for (const cb of this.bridgeTicks) cb(dt)
     // Horn & scream cooldowns
     this.hornCd = Math.max(0, this.hornCd - dt)
     this.screamCd = Math.max(0, this.screamCd - dt)
@@ -8180,7 +8183,7 @@ export class GameEngine {
     // run itself (odometer + city zone) is never reset.
     save.breakdown = rollBreakdown(save.breakdown ?? null)
     this.hooks.commit()
-    this.hooks.onWrecked()
+    this.hooks.onWrecked(); this.bridgeEmit('wrecked')
   }
 
   /** BayDay money: spend from carried cash first, then the garage bank. */
@@ -8928,7 +8931,7 @@ export class GameEngine {
     const save = this.hooks.getSave()
     const ups = grantXp(save, amount)
     if (ups > 0) {
-      for (let i = 0; i < ups; i++) this.hooks.onLevelUp(save.level - ups + i + 1)
+      for (let i = 0; i < ups; i++) { this.hooks.onLevelUp(save.level - ups + i + 1); this.bridgeEmit('levelUp', { level: save.level - ups + i + 1 }) }
       this.synth.missionDone()
       if (save.level >= 5) this.unlockAchievement('level-5')
     }
@@ -9554,7 +9557,7 @@ export class GameEngine {
     this.pursuitT = -1
     this.evadedT = -1
     this.synth.busted()
-    this.hooks.onBusted()
+    this.hooks.onBusted(); this.bridgeEmit('busted')
     this.hooks.onToast(`BUSTED — Harbor Patrol impounded your ride. Fine: $${fine}`, 'warn')
     if (this.mission) this.hooks.onToast(`${this.mission.name} FAILED — caught mid-job, no payout`, 'warn')
     this.pos.set(this.garagePos.x, 0, this.garagePos.z + 19)
@@ -9580,6 +9583,82 @@ export class GameEngine {
       p = roadPoint(rand, from, dist)
     }
     return p
+  }
+
+  // =============== GameBridge ===============
+  // The ONLY supported surface for external modules (Gemini: phone, radio,
+  // weapon wheel, real estate). Implemented here, documented in
+  // docs/GEMINI-HANDOFF.md, typed in src/bridge/GameBridge.ts.
+  private bridgeTicks = new Set<(dt: number) => void>()
+  private bridgeListeners = new Map<BridgeEvent, Set<(payload?: unknown) => void>>()
+
+  private bridgeEmit(evt: BridgeEvent, payload?: unknown): void {
+    this.bridgeListeners.get(evt)?.forEach((cb) => cb(payload))
+  }
+
+  /** Wrapper: mission-done goes to the HUD hook AND the bridge event bus. */
+  private bridgeMissionDone(name: string, reward: number): void {
+    this.hooks.onMissionDone(name, reward)
+    this.bridgeEmit('missionDone', { name, reward })
+  }
+
+  getBridge(): GameBridge {
+    return {
+      getPlayerState: () => {
+        const save = this.hooks.getSave()
+        return {
+          x: this.pos.x,
+          z: this.pos.z,
+          heading: this.heading,
+          speedKmh: this.vel.length() * 3.6,
+          onFoot: this.onFoot,
+          heat: this.heat,
+          heatStars: Math.floor(this.heat),
+          level: save.level,
+          cash: save.cash,
+          bank: save.bank,
+          district: districtAt(this.pos.x, this.pos.z)?.id ?? null,
+          clockMin: save.clockMin,
+          paused: this.paused,
+          mission: this.mission
+            ? { kind: this.mission.kind, name: this.mission.name, stage: 'stage' in this.mission ? String(this.mission.stage) : '' }
+            : null,
+        }
+      },
+      onTick: (cb) => {
+        this.bridgeTicks.add(cb)
+        return () => this.bridgeTicks.delete(cb)
+      },
+      on: ((evt: BridgeEvent, cb: (payload?: unknown) => void) => {
+        let set = this.bridgeListeners.get(evt)
+        if (!set) this.bridgeListeners.set(evt, (set = new Set()))
+        set.add(cb)
+        return () => set.delete(cb)
+      }) as GameBridge['on'],
+      toast: (msg, kind = 'info') => this.hooks.onToast(msg, kind),
+      startMission: (kind) => this.startMission(kind),
+      cancelMission: () => this.cancelMission(),
+      credit: (n) => this.grantCash(n),
+      debit: (n) => {
+        const save = this.hooks.getSave()
+        if (save.cash + save.bank < n) return false
+        const fromCash = Math.min(save.cash, n)
+        save.cash -= fromCash
+        save.bank -= n - fromCash
+        this.hooks.commit()
+        return true
+      },
+      clearHeat: () => { this.heat = 0 },
+      teleport: (x, z) => {
+        this.pos.set(x, 0, z)
+        this.vel.set(0, 0, 0)
+        if (this.footMesh) this.footMesh.position.set(x, 0, z)
+      },
+      respawn: () => this.resetToRoad(),
+      getSave: () => this.hooks.getSave(),
+      mutateSave: (fn) => { fn(this.hooks.getSave()); this.hooks.commit() },
+      setPaused: (v) => this.setPaused(v),
+    }
   }
 
   /** Harbor Rides: cycle camera — near chase → far chase → in-car cockpit. */
@@ -10378,7 +10457,7 @@ export class GameEngine {
         this.grantCash(reward)
         this.grantXp(280)
         this.synth.missionDone()
-        this.hooks.onMissionDone(m.name, reward)
+        this.bridgeMissionDone(m.name, reward)
         this.shiftOnMissionDone(m)
         this.clearMission()
       }
@@ -10431,7 +10510,7 @@ export class GameEngine {
           this.grantXp(450)
           this.synth.missionDone()
           this.hooks.onToast(`🎯 Heist complete — the fence pays full weight. NIGHTHAWK legend grows.`, 'good')
-          this.hooks.onMissionDone(m.name, reward)
+          this.bridgeMissionDone(m.name, reward)
           this.shiftOnMissionDone(m)
           this.clearMission()
         }
@@ -10467,7 +10546,7 @@ export class GameEngine {
           this.grantCash(reward)
           this.grantXp(150)
           this.synth.missionDone()
-          this.hooks.onMissionDone(m.name, reward)
+          this.bridgeMissionDone(m.name, reward)
           this.shiftOnMissionDone(m)
           this.clearMission()
         } else {
@@ -10489,7 +10568,7 @@ export class GameEngine {
             ? this.ride.clean ? `clean & fast — tip DOUBLED +$${tip}` : `tip +$${tip}`
             : 'late — no tip'
           this.hooks.onToast(`Fare paid. ${tipNote}${this.ride.violations > 0 ? ` · ${this.ride.violations} violation${this.ride.violations > 1 ? 's' : ''}` : ''}`, onTime ? 'good' : 'info')
-          this.hooks.onMissionDone(m.name, fare)
+          this.bridgeMissionDone(m.name, fare)
           this.shiftOnMissionDone(m)
           this.clearMission()
         }
@@ -10531,7 +10610,7 @@ export class GameEngine {
           this.grantCash(reward)
           this.grantXp(320)
           this.synth.missionDone()
-          this.hooks.onMissionDone(m.name, reward)
+          this.bridgeMissionDone(m.name, reward)
           this.shiftOnMissionDone(m)
           this.clearMission()
         } else {

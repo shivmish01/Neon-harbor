@@ -15,6 +15,7 @@ import {
 import { loadSave, persistSave, defaultSave, type SaveData, dailyKey, weekKey } from './game/save'
 import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, districtsOwned } from './game/crews'
 import { VPlay, type VPlayInit, type PurchaseResult } from './vplay/sdk'
+import { initGameUi, destroyGameUi } from './bridge/gemini'
 import { BUILD_HASH, BUILD_TIME } from './gen-build'
 import HowToPlay from './components/HowToPlay'
 import CarShowroom from './components/CarShowroom'
@@ -469,6 +470,8 @@ export default function App() {
       engine.setFootStart(!skipOnboard)
     }
     engineRef.current = engine
+    // Gemini modules (phone, radio, real estate) mount against the GameBridge
+    initGameUi(engine.getBridge())
     // Dev-only introspection handle for automated play-testing (position,
     // speed, stuck state). Never shipped — tree-shaken from release builds.
     if (import.meta.env.DEV) (window as unknown as { __nh: unknown }).__nh = engine
@@ -719,6 +722,7 @@ export default function App() {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      destroyGameUi()
       engineRef.current?.dispose()
       engineRef.current = null
     }
