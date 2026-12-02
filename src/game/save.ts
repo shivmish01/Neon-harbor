@@ -88,6 +88,12 @@ export interface SaveData {
   /** broken part id from the last WRECK (see BREAKDOWNS). Null = nothing broken.
       The part carries a driving penalty until the garage repairs it. */
   breakdown: string | null
+  /** Owned safehouse ids (see SAFEHOUSES in engine). Bought at the door (U),
+      each pays rent every in-game night, sleeping there wipes Patrol heat. */
+  properties: string[]
+  /** Last in-game day rent was paid (floor(clockMin/1440)). Rollover pays all
+      owned safehouses once per day. */
+  rentDay: number
   /** Player settings (BayDay-parity settings screen, Phase A2). Deep-merged in
       loadSave so old saves gain the block without migration. */
   settings: {
@@ -137,6 +143,8 @@ export function defaultSave(): SaveData {
     storySeen: [],
     rivalsBeaten: [],
     breakdown: null,
+    properties: [],
+    rentDay: 0,
     settings: { quality: 'auto', brightness: 1, masterVol: 1, musicVol: 1, sfxVol: 1, camShake: true },
   }
 }
@@ -174,6 +182,10 @@ export function loadSave(): SaveData {
       breakdown: parsed.breakdown ?? null,
       bank: parsed.bank ?? 0,
       clockMin: parsed.clockMin ?? 22 * 60,
+      properties: parsed.properties ?? [],
+      // Existing saves start collecting rent from their CURRENT day — never
+      // retro-payouts for days that already passed before the feature existed.
+      rentDay: parsed.rentDay ?? Math.floor((parsed.clockMin ?? 22 * 60) / 1440),
       settings: { ...base.settings, ...(parsed.settings ?? {}) },
     }
     // Legacy Early Access demo: fullAccess/legend granted everything locally.

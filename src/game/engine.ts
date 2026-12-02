@@ -65,6 +65,8 @@ export interface HudState {
   mission: HudMission | null
   /** map contract beacon in accept range (free-roam only): job + modifier chips */
   marker: { kind: string; mods: string[] } | null
+  /** safehouse in door range (8 m) — HUD shows the contextual U button */
+  property: { id: string; name: string; owned: boolean; action: 'buy' | 'sleep' } | null
   /** crew boss in challenge range — press E for a street duel */
   rival: { name: string; crew: string; color: string; beaten: boolean } | null
   /** Night Shift goal set — null while the First Night guide is still running */
@@ -129,6 +131,26 @@ const HALF = SIZE / 2
 const GARAGE_I = 4
 const GARAGE_J = 4
 const TOTAL_SHARDS = 24
+
+// ---------- SAFEHOUSES (real estate) ----------
+// Three buyable homes spread across the map, each on a road edge so both the
+// car and the on-foot player can reach the door. Rent pays nightly (per
+// in-game day rollover); sleeping at an owned home wakes you at 08:00 with
+// zero Patrol heat — the GTA safehouse contract in miniature.
+interface SafehouseDef {
+  id: string
+  name: string
+  tag: string
+  price: number
+  income: number // per in-game night
+  x: number
+  z: number
+}
+const SAFEHOUSES: SafehouseDef[] = [
+  { id: 'dock-loft', name: 'Dockside Loft', tag: 'Cheap door, quick cash', price: 900, income: 45, x: -HALF + ROAD / 2 + 5.5, z: -HALF + ROAD / 2 + 2 * CELL },
+  { id: 'mid-flat', name: 'Midtown Flat', tag: 'Central, near every job', price: 1800, income: 85, x: -HALF + ROAD / 2 + 5 * CELL, z: -HALF + ROAD / 2 + 4 * CELL + 5.5 },
+  { id: 'harbor-penthouse', name: 'Harbor Penthouse', tag: 'Top of the harbor', price: 3400, income: 160, x: -HALF + ROAD / 2 + 8 * CELL - 5.5, z: -HALF + ROAD / 2 + 8 * CELL },
+]
 
 const MAX_SPEED = 40 // m/s (~144 km/h)
 const BOOST_MULT = 1.55
@@ -618,6 +640,11 @@ export class GameEngine {
   private nearMarker: ContractMarker | null = null
   private markerToastCd = 0
 
+  // =============== SAFEHOUSES (real estate) ===============
+  private propMarkers: { def: SafehouseDef; glowMat: THREE.MeshBasicMaterial; ring: THREE.Mesh; group: THREE.Group }[] = []
+  private nearProperty: SafehouseDef | null = null
+  private propToastCd = 0
+
   constructor(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement, hooks: EngineHooks, assets: GameAssets, gps?: HTMLCanvasElement) {
     this.mmCanvas = minimap
     if (gps) {
@@ -788,6 +815,34 @@ export class GameEngine {
     this.scene.add(beaconGroup)
     this.dropBeacon = beaconGroup
 
+    // Safehouse markers: a small lit house + gold for-sale column. Owned homes
+    // flip their glow to emerald (updatePropertyColors). Visible over rooftops
+    // so the portfolio is findable from anywhere.
+    for (const def of SAFEHOUSES) {
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 18, 12, 1, true), glowMat)
+      col.position.y = 9
+      const ring = new THREE.Mesh(new THREE.RingGeometry(3.2, 4.6, 24), glowMat)
+      ring.rotation.x = -Math.PI / 2
+      ring.position.y = 0.25
+      // tiny house silhouette at the door — body + roof, always visible
+      const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 2.6), new THREE.MeshBasicMaterial({ color: 0x1e293b }))
+      body.position.y = 1.1
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.6, 1.6, 4), new THREE.MeshBasicMaterial({ color: 0x0f172a }))
+      roof.position.y = 3.0
+      roof.rotation.y = Math.PI / 4
+      const winMat = new THREE.MeshBasicMaterial({ color: 0xffd166 })
+      const win1 = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), winMat)
+      win1.position.set(-0.8, 1.3, 1.31)
+      const win2 = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), winMat)
+      win2.position.set(0.8, 1.3, 1.31)
+      const grp = new THREE.Group()
+      grp.add(col, ring, body, roof, win1, win2)
+      grp.position.set(def.x, 0, def.z)
+      this.scene.add(grp)
+      this.propMarkers.push({ def, glowMat, ring, group: grp })
+    }
+
     this.buildCity()
     this.setupCinematic()
     this.buildCar()
@@ -812,6 +867,7 @@ export class GameEngine {
     this.spawnCruisers()
     this.initSmoke()
     this.applyLoadout()
+    this.updatePropertyColors() // owned homes glow emerald from the first frame
     if (this.lowPower) this.trimShadowsForPhones()
     this.bindInput()
     this.resize()
@@ -7120,6 +7176,10 @@ export class GameEngine {
     if (k === 'y' && !this.attract && !this.paused && !this.onFoot) {
       this.hooks.onToast(`📻 ${this.synth.cycleRadio()}`, 'info')
     }
+    // U — safehouse at the door: buy (for sale) or sleep (owned)
+    if (k === 'u' && !this.paused && !this.attract && this.nearProperty) {
+      this.interactProperty()
+    }
     if (k === 'p' && !this.attract && !this.paused) this.hooks.onPhotoToggle?.()
     // 'h' horn: direct blast here (covers touchTap from the mobile HORN button);
     // the keys-set edge detect in updateCar covers held keys — hornCd dedupes.
@@ -7383,6 +7443,7 @@ export class GameEngine {
     this.updateCred(dt)
     this.updateGhost(dt)
     this.updateContractMarkers()
+    this.updateProperties()
     this.updateCrewWorld(dt)
     this.updateSmoke(dt)
     this.updatePedestrians(dt)
@@ -7505,6 +7566,17 @@ export class GameEngine {
     // BayDay HUD clock: 1 real second = 1 game minute; persist ~every 60s
     const clockSave = this.hooks.getSave()
     clockSave.clockMin += dt
+    // Safehouse rent: every in-game day rollover pays all owned homes once.
+    const dayNow = Math.floor(clockSave.clockMin / 1440)
+    if (dayNow > clockSave.rentDay) {
+      clockSave.rentDay = dayNow
+      const income = SAFEHOUSES.reduce((a, s) => a + (clockSave.properties.includes(s.id) ? s.income : 0), 0)
+      if (income > 0) {
+        this.grantCash(income)
+        this.hooks.onToast(`🏠 Safehouse rent collected +$${income}`, 'cash')
+      }
+      this.hooks.commit()
+    }
     this.clockSaveAccum += dt
     if (this.clockSaveAccum >= 60) {
       this.clockSaveAccum = 0
@@ -10304,6 +10376,83 @@ export class GameEngine {
     }
   }
 
+  // =============== SAFEHOUSES (real estate) ===============
+  /** Proximity + pulse: works for both the car and the on-foot player (8 m). */
+  private updateProperties(): void {
+    const save = this.hooks.getSave()
+    const pp = this.onFoot && this.footMesh ? this.footMesh.position : this.pos
+    let nearest: SafehouseDef | null = null
+    let nearestD = 8
+    for (const pm of this.propMarkers) {
+      pm.ring.scale.setScalar(1 + 0.15 * Math.sin(this.time * 3 + pm.def.x))
+      const d = Math.hypot(pp.x - pm.def.x, pp.z - pm.def.z)
+      if (d < nearestD) {
+        nearest = pm.def
+        nearestD = d
+      }
+    }
+    this.nearProperty = nearest
+    if (nearest && this.time > this.propToastCd) {
+      this.propToastCd = this.time + 8
+      const owned = save.properties.includes(nearest.id)
+      this.hooks.onToast(
+        owned
+          ? `🏠 ${nearest.name} — press U to sleep (wipes Patrol heat, wakes at 08:00)`
+          : `🏠 FOR SALE — ${nearest.name} $${nearest.price} (earns $${nearest.income}/night) · press U to buy`,
+        'info'
+      )
+    }
+  }
+
+  /** For-sale homes glow gold, owned homes emerald — visible over rooftops. */
+  private updatePropertyColors(): void {
+    const save = this.hooks.getSave()
+    for (const pm of this.propMarkers) {
+      pm.glowMat.color.setHex(save.properties.includes(pm.def.id) ? 0x34d399 : 0xfde047)
+    }
+  }
+
+  /** U at the door: buy when for sale, sleep when owned. */
+  private interactProperty(): void {
+    const def = this.nearProperty
+    if (!def) return
+    const save = this.hooks.getSave()
+    if (save.properties.includes(def.id)) {
+      // Sleep till morning — GTA safehouse: clock jumps to 08:00 next day and
+      // the Patrol forgets you. The day rollover pays rent on the next tick.
+      const nextDay = Math.floor(save.clockMin / 1440) + 1
+      save.clockMin = nextDay * 1440 + 8 * 60
+      this.heat = 0
+      this.bustedMeter = 0
+      this.pos.set(def.x, 0, def.z)
+      this.vel.set(0, 0, 0)
+      this.heading = 0
+      if (this.footMesh) this.footMesh.position.set(def.x, 0, def.z)
+      this.hooks.commit()
+      this.hooks.onToast('🏠 Slept till morning — Patrol heat wiped', 'good')
+      this.synth.checkpoint()
+      return
+    }
+    if (save.cash + save.bank < def.price) {
+      this.hooks.onToast(`🏠 ${def.name} costs $${def.price} — you don't have it yet`, 'warn')
+      return
+    }
+    const fromCash = Math.min(save.cash, def.price)
+    save.cash -= fromCash
+    save.bank -= def.price - fromCash
+    save.properties.push(def.id)
+    this.hooks.commit()
+    this.updatePropertyColors()
+    this.hooks.onToast(`🏠 ${def.name} is yours — +$${def.income} every night`, 'good')
+    this.synth.missionDone()
+  }
+
+  /** Phone "PROPERTY" app: portfolio overview (buy/sleep stays at the door). */
+  safehousesInfo(): { id: string; name: string; tag: string; price: number; income: number; owned: boolean }[] {
+    const save = this.hooks.getSave()
+    return SAFEHOUSES.map((s) => ({ id: s.id, name: s.name, tag: s.tag, price: s.price, income: s.income, owned: save.properties.includes(s.id) }))
+  }
+
   // =============== NIGHT SHIFT (Phase 1, step 4) ===============
   // 3 small goals per set, no expiry — a 5-minute visit still finishes
   // something. All 3 done → cash 250×level + 500 XP + a fresh set.
@@ -10933,6 +11082,14 @@ export class GameEngine {
       mission,
       marker: this.nearMarker && !this.mission
         ? { kind: this.nearMarker.kind, mods: this.nearMarker.mods.map((mod) => MOD_INFO[mod].chip) }
+        : null,
+      property: this.nearProperty
+        ? {
+            id: this.nearProperty.id,
+            name: this.nearProperty.name,
+            owned: save.properties.includes(this.nearProperty.id),
+            action: save.properties.includes(this.nearProperty.id) ? ('sleep' as const) : ('buy' as const),
+          }
         : null,
       rival: this.nearRival && !this.mission
         ? { name: this.nearRival.name, crew: this.nearRival.crew, color: this.nearRival.colorCss, beaten: save.rivalsBeaten?.includes(this.nearRival.id) ?? false }

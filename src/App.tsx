@@ -46,7 +46,7 @@ export default function App() {
   const [overlay, setOverlay] = useState<Overlay>(null)
   // GTA-style phone: which app is open inside the phone overlay, and the
   // contacts feed (Mia / Garage / Dispatch react to what happens out there).
-  const [phoneApp, setPhoneApp] = useState<null | 'jobs' | 'car' | 'msgs'>(null)
+  const [phoneApp, setPhoneApp] = useState<null | 'jobs' | 'car' | 'msgs' | 'props'>(null)
   const [phoneMsgs, setPhoneMsgs] = useState<{ from: string; text: string }[]>([
     { from: 'MIA', text: 'Welcome to the Harbor. Jobs pay cash — the Patrol pays attention.' },
     { from: 'THE FENCE', text: 'Word is the gold beacons pay best. LVL 3 and I can get you in.' },
@@ -1486,6 +1486,15 @@ export default function App() {
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="👊" aria="Punch" tap="g" small />}
                 {!hud.onFoot && <TouchBtn engine={engineRef.current} label="📻" aria="Radio" tap="y" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="⤴" aria="Jump" hold=" " small />}
+                {hud.property && (
+                  <TouchBtn
+                    engine={engineRef.current}
+                    label={hud.property.action === 'buy' ? '🏠💰' : '🏠💤'}
+                    aria={hud.property.action === 'buy' ? `Buy ${hud.property.name}` : `Sleep at ${hud.property.name}`}
+                    tap="u"
+                    small
+                  />
+                )}
                 {(hud.nearGarage || hud.marker || hud.rival) && <TouchBtn engine={engineRef.current} label="E" aria="Accept job" tap="e" small />}
                 {hud.stuck && <TouchBtn engine={engineRef.current} label={<IcoReset />} aria="Reset car" tap="r" small />}
                 <button onClick={() => setOverlay(overlay === 'map' ? null : 'map')} className="touch-btn touch-btn-sm" aria-label="Map"><IcoMap /></button>
@@ -1748,7 +1757,7 @@ export default function App() {
           {!isTouch && (
             <div className="absolute bottom-4 right-4 z-20 hud-panel text-[11px] text-slate-400 leading-relaxed">
               <b className="text-slate-200">WASD</b> drive · <b className="text-slate-200">SHIFT</b> nitro · <b className="text-slate-200">SPACE</b> handbrake · <b className="text-slate-200">R</b> unstuck<br />
-              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
+              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">U</b> home · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
             </div>
           )}
 
@@ -2855,7 +2864,7 @@ export default function App() {
             </div>
 
             {phoneApp === null && (
-              <div className="grid grid-cols-3 gap-3 py-5">
+              <div className="grid grid-cols-4 gap-3 py-5">
                 <button onClick={() => setPhoneApp('jobs')} className="rounded-2xl bg-cyan-600/20 border border-cyan-400/40 p-3 text-center hover:bg-cyan-600/30">
                   <div className="text-2xl">📋</div>
                   <div className="mt-1 text-[10px] font-black tracking-widest text-cyan-200">JOBS</div>
@@ -2870,6 +2879,10 @@ export default function App() {
                   {phoneMsgs.length > 0 && (
                     <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[9px] font-black text-white">{Math.min(phoneMsgs.length, 9)}</span>
                   )}
+                </button>
+                <button onClick={() => setPhoneApp('props')} className="rounded-2xl bg-violet-600/20 border border-violet-400/40 p-3 text-center hover:bg-violet-600/30">
+                  <div className="text-2xl">🏠</div>
+                  <div className="mt-1 text-[10px] font-black tracking-widest text-violet-200">PROPERTY</div>
                 </button>
               </div>
             )}
@@ -2945,6 +2958,52 @@ export default function App() {
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {phoneApp === 'props' && (
+              <div className="py-3">
+                <button onClick={() => setPhoneApp(null)} className="mb-2 text-[10px] font-bold text-slate-400 hover:text-white">‹ BACK</button>
+                {(() => {
+                  const props = engineRef.current?.safehousesInfo() ?? []
+                  const owned = props.filter((p) => p.owned)
+                  const income = owned.reduce((a, p) => a + p.income, 0)
+                  return (
+                    <>
+                      <div className="mb-2 rounded-lg border border-violet-400/40 bg-violet-950/30 px-3 py-1.5 text-[10px] text-violet-200">
+                        Portfolio: {owned.length}/{props.length} homes · ${income}/night · rent pays at each day rollover
+                      </div>
+                      <div className="space-y-1.5">
+                        {props.map((p) => (
+                          <div
+                            key={p.id}
+                            className={`flex items-center justify-between rounded-xl border px-3 py-2 ${p.owned ? 'border-emerald-400/40 bg-emerald-950/20' : 'border-slate-700 bg-slate-900/80'}`}
+                          >
+                            <div>
+                              <div className={`text-xs font-black tracking-wider ${p.owned ? 'text-emerald-300' : 'text-violet-200'}`}>
+                                {p.owned ? '🏠 ' : '🏷️ '}{p.name}
+                              </div>
+                              <div className="text-[10px] text-slate-500">{p.tag}</div>
+                            </div>
+                            <div className="text-right">
+                              {p.owned ? (
+                                <div className="text-[10px] font-bold text-emerald-400">OWNED · ${p.income}/night</div>
+                              ) : (
+                                <>
+                                  <div className="text-[10px] font-bold text-amber-300">${p.price}</div>
+                                  <div className="text-[9px] text-slate-500">earns ${p.income}/night</div>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-2 text-[9px] text-slate-500 leading-snug">
+                        Buy and sleep happen AT the door — drive to a gold glow and press U. Owned homes glow emerald. Sleeping wakes you at 08:00 with zero Patrol heat.
+                      </div>
+                    </>
+                  )
+                })()}
               </div>
             )}
           </div>
