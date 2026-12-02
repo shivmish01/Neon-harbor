@@ -1484,6 +1484,7 @@ export default function App() {
               <div className="flex gap-2 pointer-events-auto">
                 {(hud.onFoot || hud.speedKmh < 25) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter car" tap="f" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="👊" aria="Punch" tap="g" small />}
+                {!hud.onFoot && <TouchBtn engine={engineRef.current} label="📻" aria="Radio" tap="y" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="⤴" aria="Jump" hold=" " small />}
                 {(hud.nearGarage || hud.marker || hud.rival) && <TouchBtn engine={engineRef.current} label="E" aria="Accept job" tap="e" small />}
                 {hud.stuck && <TouchBtn engine={engineRef.current} label={<IcoReset />} aria="Reset car" tap="r" small />}
@@ -1747,7 +1748,7 @@ export default function App() {
           {!isTouch && (
             <div className="absolute bottom-4 right-4 z-20 hud-panel text-[11px] text-slate-400 leading-relaxed">
               <b className="text-slate-200">WASD</b> drive · <b className="text-slate-200">SHIFT</b> nitro · <b className="text-slate-200">SPACE</b> handbrake · <b className="text-slate-200">R</b> unstuck<br />
-              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
+              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
             </div>
           )}
 

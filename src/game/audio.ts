@@ -64,6 +64,50 @@ export class Synth {
     const cfg = Synth.ZONE_MUSIC[id]
     if (!cfg) return
     this.zoneMusic = { arpType: cfg.arpType ?? 'square', arpJump: cfg.arpJump ?? 1, hatAll: cfg.hatAll ?? false, bpm: cfg.bpm, chords: cfg.chords, basses: cfg.basses }
+    // Zone switch refreshes the radio's "city identity" station, then the
+    // current station's voice is re-applied on top.
+    this.zoneCfgBackup = { ...this.zoneMusic }
+    this.applyRadioStation()
+  }
+
+  // ---------------- CAR RADIO (Y cycles stations, GTA/BayDay style) ----------------
+  /** The zone's own music is preserved as a station; the other stations are
+      VOICES over it — same chords, different tempo/groove/instrument. OFF is
+      a station too: some drivers want engine noise only. */
+  private radioIdx = 0
+  private radioStations: { name: string; cfg: { bpm: number; arpType?: OscillatorType; arpJump?: number; hatAll?: boolean } | null }[] = [
+    { name: 'ZONE FM', cfg: null },
+    { name: 'HARBOR PHONK', cfg: { bpm: 70, arpType: 'sawtooth', arpJump: 2, hatAll: false } },
+    { name: 'OVERDRIVE', cfg: { bpm: 138, arpType: 'square', arpJump: 1, hatAll: true } },
+    { name: 'RADIO OFF', cfg: { bpm: 0 } },
+  ]
+  private zoneCfgBackup: typeof this.zoneMusic | null = null
+
+  private applyRadioStation(): void {
+    const st = this.radioStations[this.radioIdx]
+    if (!this.zoneCfgBackup) this.zoneCfgBackup = { ...this.zoneMusic }
+    // OFF keeps the rig untouched (the duck gain silences it) — bpm must
+    // never reach the scheduler as 0.
+    if (st.name === 'RADIO OFF' || !st.cfg) { this.zoneMusic = { ...this.zoneCfgBackup }; return }
+    this.zoneMusic = { ...this.zoneCfgBackup, ...st.cfg, arpType: st.cfg.arpType ?? this.zoneCfgBackup.arpType }
+  }
+
+  /** Cycle to the next station. Returns its name for the HUD chip. */
+  cycleRadio(): string {
+    this.radioIdx = (this.radioIdx + 1) % this.radioStations.length
+    this.applyRadioStation()
+    return this.radioStations[this.radioIdx].name
+  }
+
+  /** "RADIO OFF" selected — the engine ducks the music to zero. */
+  get radioOff(): boolean {
+    return this.radioStations[this.radioIdx].name === 'RADIO OFF'
+  }
+
+  /** Duck the music (pursuit, on-foot, OFF station). Idempotent — safe per frame. */
+  setMusicDuck(d: number): void {
+    if (!this.ctx || !this.musicGain || !Number.isFinite(d)) return
+    this.musicGain.gain.setTargetAtTime(0.14 * this.musicVol * Math.max(0, Math.min(1, d)), this.ctx.currentTime, 0.25)
   }
   // Adaptive intensity 0..1 (police heat / boost): brightens the filter and
   // doubles the drum density so chases FEEL faster without changing the song

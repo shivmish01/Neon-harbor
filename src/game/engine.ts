@@ -7116,6 +7116,10 @@ export class GameEngine {
       this.resetToRoad()
       this.synth.checkpoint()
     }
+    // Y — car radio: cycle ZONE FM → HARBOR PHONK → OVERDRIVE → RADIO OFF
+    if (k === 'y' && !this.attract && !this.paused && !this.onFoot) {
+      this.hooks.onToast(`📻 ${this.synth.cycleRadio()}`, 'info')
+    }
     if (k === 'p' && !this.attract && !this.paused) this.hooks.onPhotoToggle?.()
     // 'h' horn: direct blast here (covers touchTap from the mobile HORN button);
     // the keys-set edge detect in updateCar covers held keys — hornCd dedupes.
@@ -7532,6 +7536,9 @@ export class GameEngine {
     this.synth.setMusicIntensity(
       this.heat > 0.2 ? Math.min(0.5 + this.heat * 0.12, 1) : this.boosting ? 0.3 : 0,
     )
+    // Car radio: OFF station mutes, on-foot drops it to a murmur, a pursuit
+    // ducks it under the sirens like a real chase scene.
+    this.synth.setMusicDuck(this.synth.radioOff ? 0 : this.onFoot ? 0.25 : this.heat >= 2 ? 0.45 : 1)
   }
 
   // =============== GAMEPAD ===============
