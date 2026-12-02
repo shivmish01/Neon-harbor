@@ -1511,9 +1511,15 @@ export default function App() {
                 top of the notification column, right under the minimap */}
             {isTouch && (!overlay || overlay === 'map') && (
               <div className="flex gap-2 pointer-events-auto">
-                {(hud.onFoot || hud.speedKmh < 25) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter car" tap="f" small />}
+                {(hud.onFoot || hud.speedKmh < 25 || hud.fly) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter vehicle" tap="f" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label={hud.weapon?.icon ?? '👊'} aria="Attack" tap="g" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="⇄" aria="Switch weapon" tap="q" small />}
+                {hud.fly?.mode === 'heli' && (
+                  <>
+                    <TouchBtn engine={engineRef.current} label="⬆" aria="Climb" hold=" " small />
+                    <TouchBtn engine={engineRef.current} label="⬇" aria="Descend" hold="shift" small />
+                  </>
+                )}
                 {!hud.onFoot && <TouchBtn engine={engineRef.current} label="📻" aria="Radio" tap="y" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="⤴" aria="Jump" hold=" " small />}
                 {hud.property && (

@@ -69,6 +69,8 @@ export interface HudState {
   property: { id: string; name: string; owned: boolean; action: 'buy' | 'sleep' } | null
   /** equipped melee weapon — touch HUD shows the icon on the attack button */
   weapon: { id: string; name: string; icon: string } | null
+  /** airborne: piloting the heli or descending under the parachute */
+  fly: { mode: 'heli' | 'chute'; alt: number } | null
   /** crew boss in challenge range — press E for a street duel */
   rival: { name: string; crew: string; color: string; beaten: boolean } | null
   /** Night Shift goal set — null while the First Night guide is still running */
@@ -675,6 +677,14 @@ export class GameEngine {
   /** Held-TAB radial selector is open (App renders it; engine only signals). */
   wheelOpen = false
 
+  // =============== PLAYER HELICOPTER + PARACHUTE (BayDay flight) ===============
+  /** Civilian heli parked on the park-block helipad; F to fly, F to bail. */
+  private flyHeli: { group: THREE.Group; rotor: THREE.Mesh; tailRotor: THREE.Mesh; pos: THREE.Vector3; vel: THREE.Vector3; vy: number; heading: number } | null = null
+  private inHeli = false
+  /** Mid-air bailout state — canopy cone + steerable descent until touchdown. */
+  private chute: { canopy: THREE.Mesh; pos: THREE.Vector3; vel: THREE.Vector3; vy: number } | null = null
+  private flyHinted = false
+
   constructor(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement, hooks: EngineHooks, assets: GameAssets, gps?: HTMLCanvasElement) {
     this.mmCanvas = minimap
     if (gps) {
@@ -876,6 +886,7 @@ export class GameEngine {
     this.buildCity()
     this.setupCinematic()
     this.buildCar()
+    this.buildFlyHeli()
     this.spawnShards()
     this.spawnDrones()
     this.spawnTraffic()
@@ -7198,7 +7209,7 @@ export class GameEngine {
       this.synth.checkpoint()
     }
     if (k === 'c' && !this.attract) this.cycleCamera()
-    if (k === 'r' && !this.attract && !this.paused) {
+    if (k === 'r' && !this.attract && !this.paused && !this.inHeli && !this.chute) {
       this.resetToRoad()
       this.synth.checkpoint()
     }
@@ -7226,7 +7237,9 @@ export class GameEngine {
     if (k === 'h') this.hornBlast()
     // BayDay core loop: F bails out on foot / interacts (enter car) while walking
     if (k === 'f' && !this.paused && !this.attract) {
-      if (this.onFoot) this.footInteract()
+      if (this.inHeli) this.bailHeli()
+      else if (this.chute) { /* mid-air — the canopy decides when you land */ }
+      else if (this.onFoot) this.footInteract()
       else this.exitCar()
     }
     // GTA street rule: G (or 👊 on touch) throws a punch on foot
@@ -7489,6 +7502,7 @@ export class GameEngine {
     this.updateGhost(dt)
     this.updateContractMarkers()
     this.updateProperties()
+    this.updateParkedHeli(dt)
     this.updateCrewWorld(dt)
     this.updateSmoke(dt)
     this.updatePedestrians(dt)
@@ -7753,6 +7767,7 @@ export class GameEngine {
   // =============== CAR PHYSICS ===============
   private updateCar(dt: number): void {
     // On foot: the walker owns input, physics and the synced world position
+    if (this.inHeli || this.chute) { this.updateFlight(dt); return }
     if (this.onFoot) { this.updateOnFoot(dt); return }
     const save = this.hooks.getSave()
     this.pollGamepad()
@@ -8714,10 +8729,13 @@ export class GameEngine {
     this.vel.set(0, 0, 0)
   }
 
-  /** On-foot interaction: own car first, then any jackable traffic car. */
+  /** On-foot interaction: helicopter first, then own car, then any jackable
+      traffic car. */
   footInteract(): void {
     if (!this.onFoot) return
     const fp = this.footMesh?.position ?? this.pos
+    // Helicopter: walk up to the skids and F takes the stick
+    if (this.flyHeli && this.flyHeli.pos.distanceTo(fp) < 5.5) { this.enterHeli(); return }
     // Own car: distance to the PARKED car, not to this.pos — on foot this.pos
     // IS the walker (synced every frame), so the old check always matched and
     // jacking from the pavement was impossible.
@@ -10552,6 +10570,226 @@ export class GameEngine {
     this.equipWeapon(owned[(idx + 1) % owned.length].id)
   }
 
+  /** Civilian helicopter on the park-block helipad (BayDay flight parity).
+      F near it to fly; it stays where you land it — a persistent vehicle. */
+  private buildFlyHeli(): void {
+    // Park block (1,1) corner — guaranteed open green space, no buildings.
+    const PAD_X = blockOrigin(1) + 6
+    const PAD_Z = blockOrigin(1) + 6
+    const g = new THREE.Group()
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xa8282f, roughness: 0.45, metalness: 0.55 })
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.5, 4.6), bodyMat)
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.8, 1.6), new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.15, metalness: 0.7, transparent: true, opacity: 0.85 }))
+    canopy.position.set(0, 0.35, 1.4)
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 3.4), bodyMat)
+    tail.position.set(0, 0.25, -3.6)
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.3, 0.8), bodyMat)
+    fin.position.set(0, 0.8, -4.9)
+    const rotor = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.06, 0.5), new THREE.MeshBasicMaterial({ color: 0x222833, transparent: true, opacity: 0.6 }))
+    rotor.position.y = 1.05
+    const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.1, 0.3), rotor.material as THREE.Material)
+    tailRotor.position.set(0.3, 0.25, -4.6)
+    const skidL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 3.4), bodyMat)
+    skidL.position.set(-0.85, -0.95, 0)
+    const skidR = skidL.clone()
+    skidR.position.x = 0.85
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshBasicMaterial({ color: 0x33ff88 }))
+    beacon.position.set(0, -0.85, 0)
+    g.add(body, canopy, tail, fin, rotor, tailRotor, skidL, skidR, beacon)
+    // Helipad: painted disc with a big H
+    const padCv = document.createElement('canvas')
+    padCv.width = padCv.height = 128
+    const ctx = padCv.getContext('2d')!
+    ctx.fillStyle = '#14181f'
+    ctx.beginPath(); ctx.arc(64, 64, 62, 0, Math.PI * 2); ctx.fill()
+    ctx.strokeStyle = '#facc15'; ctx.lineWidth = 6
+    ctx.beginPath(); ctx.arc(64, 64, 54, 0, Math.PI * 2); ctx.stroke()
+    ctx.fillStyle = '#facc15'; ctx.font = 'bold 64px sans-serif'
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    ctx.fillText('H', 64, 66)
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(5.5, 28), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(padCv), transparent: true }))
+    pad.rotation.x = -Math.PI / 2
+    pad.position.set(PAD_X, 0.12, PAD_Z)
+    this.scene.add(pad)
+    g.position.set(PAD_X, 0.95, PAD_Z)
+    this.scene.add(g)
+    this.flyHeli = { group: g, rotor, tailRotor, pos: new THREE.Vector3(PAD_X, 0.95, PAD_Z), vel: new THREE.Vector3(), vy: 0, heading: Math.PI / 2 }
+  }
+
+  /** Step aboard: F at the parked heli while on foot. */
+  private enterHeli(): void {
+    const h = this.flyHeli
+    if (!h || !this.footMesh) return
+    this.onFoot = false
+    this.footMesh.visible = false
+    this.inHeli = true
+    h.vel.set(0, 0, 0)
+    h.vy = 0
+    if (!this.flyHinted) {
+      this.flyHinted = true
+      this.hooks.onToast('🚁 Helicopter — WASD fly · SPACE climb · SHIFT sink · F bail (parachute at altitude)', 'info')
+    }
+    this.synth.checkpoint()
+  }
+
+  /** F in the air: high altitude opens the parachute, near the ground you hop out. */
+  private bailHeli(): void {
+    const h = this.flyHeli
+    if (!h) return
+    this.inHeli = false
+    if (h.pos.y > 6.5) {
+      const canopy = new THREE.Mesh(
+        new THREE.ConeGeometry(2.6, 1.6, 10),
+        new THREE.MeshBasicMaterial({ color: 0xff5522, transparent: true, opacity: 0.92 })
+      )
+      canopy.position.set(h.pos.x, h.pos.y + 2.6, h.pos.z)
+      this.scene.add(canopy)
+      this.chute = { canopy, pos: h.pos.clone(), vel: h.vel.clone().multiplyScalar(0.35), vy: -4 }
+      if (this.footMesh) this.footMesh.visible = false
+      this.pos.copy(h.pos)
+      this.vel.copy(h.vel)
+      h.vel.multiplyScalar(0.5)
+      this.hooks.onToast('🪂 Parachute open — steer with WASD, land anywhere flat', 'info')
+    } else {
+      // low hop-out — straight to the pavement
+      this.ensureFootMesh()
+      if (this.footMesh) {
+        this.footMesh.position.set(h.pos.x, 0, h.pos.z)
+        this.footMesh.rotation.y = h.heading
+        this.footMesh.visible = true
+      }
+      this.onFoot = true
+      this.pos.set(h.pos.x, 0, h.pos.z)
+      this.vel.set(0, 0, 0)
+      h.vel.set(0, 0, 0)
+      h.vy = 0
+      this.hooks.onToast('Back on the ground', 'info')
+    }
+  }
+
+  /** Arcade flight model (GTA-feel): yaw with A/D, forward with W/S,
+      collective on SPACE/SHIFT. Runs in place of the car sim while airborne. */
+  private updateFlight(dt: number): void {
+    const analog = this.analogThrottle !== null || this.analogSteer !== null
+    const fwd = analog
+      ? (this.analogThrottle ?? 0)
+      : (this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0) - (this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0)
+    const turn = analog
+      ? -(this.analogSteer ?? 0)
+      : (this.keys.has('a') || this.keys.has('arrowleft') ? 1 : 0) - (this.keys.has('d') || this.keys.has('arrowright') ? 1 : 0)
+
+    const h = this.flyHeli
+    if (this.inHeli && h) {
+      const lift = (this.keys.has(' ') ? 1 : 0) - (this.keys.has('shift') ? 1 : 0)
+      h.heading += turn * 1.7 * dt
+      const fx = Math.sin(h.heading)
+      const fz = Math.cos(h.heading)
+      h.vel.x += fx * fwd * 22 * dt
+      h.vel.z += fz * fwd * 22 * dt
+      h.vel.multiplyScalar(Math.pow(0.5, dt * 0.7))
+      const sp = Math.hypot(h.vel.x, h.vel.z)
+      if (sp > 58) { h.vel.x *= 58 / sp; h.vel.z *= 58 / sp }
+      h.vy += lift * 18 * dt
+      h.vy *= Math.pow(0.5, dt * 1.2)
+      h.vy = THREE.MathUtils.clamp(h.vy, -14, 12)
+      h.pos.x += h.vel.x * dt
+      h.pos.z += h.vel.z * dt
+      h.pos.y += h.vy * dt
+      const B = HALF + 80
+      h.pos.x = THREE.MathUtils.clamp(h.pos.x, -B, B)
+      h.pos.z = THREE.MathUtils.clamp(h.pos.z, -B, B)
+      h.pos.y = Math.min(h.pos.y, 150)
+      if (h.pos.y <= 0.95) {
+        const hard = h.vy < -9
+        h.pos.y = 0.95
+        h.vy = 0
+        h.vel.multiplyScalar(0.8)
+        if (hard) {
+          this.damage = Math.min(100, this.damage + 22)
+          this.hooks.onToast('Hard landing — the skids took it', 'warn')
+          this.shake = 0.7
+        }
+      }
+      h.rotor.rotation.y += dt * (lift > 0 || sp > 2 ? 26 : 4)
+      h.tailRotor.rotation.x += dt * (lift > 0 || sp > 2 ? 30 : 5)
+      h.group.position.copy(h.pos)
+      h.group.rotation.y = h.heading
+      h.group.rotation.z = -turn * 0.16
+      h.group.rotation.x = fwd * 0.12
+      this.pos.copy(h.pos)
+      this.heading = h.heading
+      this.vel.copy(h.vel)
+      return
+    }
+
+    const c = this.chute
+    if (!c) return
+    // Steer in camera space like the on-foot walk — same muscle memory.
+    const str = -turn
+    const cf = new THREE.Vector3()
+    this.camera.getWorldDirection(cf)
+    cf.y = 0
+    if (cf.lengthSq() < 0.001) cf.set(Math.sin(this.heading), 0, Math.cos(this.heading))
+    cf.normalize()
+    const yaw = Math.atan2(cf.x, cf.z)
+    const wish = new THREE.Vector3(
+      Math.sin(yaw) * fwd + Math.sin(yaw + Math.PI / 2) * str,
+      0,
+      Math.cos(yaw) * fwd + Math.cos(yaw + Math.PI / 2) * str,
+    )
+    if (wish.lengthSq() > 0.01) wish.normalize()
+    c.vel.lerp(wish.multiplyScalar(wish.lengthSq() > 0.01 ? 7 : 0), Math.min(dt * 3, 1))
+    c.vy = Math.max(c.vy - 26 * dt, -8.5)
+    c.pos.x += c.vel.x * dt
+    c.pos.z += c.vel.z * dt
+    c.pos.y += c.vy * dt
+    c.canopy.position.set(c.pos.x, c.pos.y + 2.6, c.pos.z)
+    c.canopy.rotation.y += dt * 1.2
+    this.pos.copy(c.pos)
+    this.vel.copy(c.vel)
+    if (c.pos.y <= 0.05) {
+      const lx = c.pos.x
+      const lz = c.pos.z
+      this.scene.remove(c.canopy)
+      this.chute = null
+      this.ensureFootMesh()
+      if (this.footMesh) {
+        this.footMesh.position.set(lx, 0, lz)
+        this.footMesh.visible = true
+      }
+      this.onFoot = true
+      this.pos.set(lx, 0, lz)
+      this.vel.set(0, 0, 0)
+      this.hooks.onToast('Touchdown', 'good')
+      this.synth.checkpoint()
+    }
+  }
+
+  /** An abandoned airborne heli drifts down to the streets — no ghost ship
+      hovering forever. Runs every frame; idle rotor keeps turning. */
+  private updateParkedHeli(dt: number): void {
+    const h = this.flyHeli
+    if (!h || this.inHeli) return
+    if (h.pos.y > 0.95) {
+      h.vy = Math.max(h.vy - 12 * dt, -10)
+      h.vel.multiplyScalar(Math.pow(0.5, dt * 0.5))
+      h.pos.x += h.vel.x * dt
+      h.pos.z += h.vel.z * dt
+      h.pos.y += h.vy * dt
+      const B = HALF + 80
+      h.pos.x = THREE.MathUtils.clamp(h.pos.x, -B, B)
+      h.pos.z = THREE.MathUtils.clamp(h.pos.z, -B, B)
+      if (h.pos.y <= 0.95) {
+        h.pos.y = 0.95
+        h.vy = 0
+        h.vel.set(0, 0, 0)
+      }
+      h.group.position.copy(h.pos)
+    }
+    h.rotor.rotation.y += dt * 3
+    h.tailRotor.rotation.x += dt * 4
+  }
+
   // =============== NIGHT SHIFT (Phase 1, step 4) ===============
   // 3 small goals per set, no expiry — a 5-minute visit still finishes
   // something. All 3 done → cash 250×level + 500 XP + a fresh set.
@@ -11194,6 +11432,11 @@ export class GameEngine {
         const w = WEAPONS.find((x) => x.id === save.weapon) ?? WEAPONS[0]
         return { id: w.id, name: w.name, icon: w.icon }
       })(),
+      fly: this.inHeli
+        ? { mode: 'heli' as const, alt: Math.max(0, Math.round((this.flyHeli?.pos.y ?? 0.95) - 0.95)) }
+        : this.chute
+          ? { mode: 'chute' as const, alt: Math.max(0, Math.round(this.chute.pos.y)) }
+          : null,
       rival: this.nearRival && !this.mission
         ? { name: this.nearRival.name, crew: this.nearRival.crew, color: this.nearRival.colorCss, beaten: save.rivalsBeaten?.includes(this.nearRival.id) ?? false }
         : null,
