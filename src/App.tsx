@@ -77,6 +77,7 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [bustedFlash, setBustedFlash] = useState(false)
   const [wreckFlash, setWreckFlash] = useState(false)
+  const [wastedFlash, setWastedFlash] = useState(false)
   // World Circuit (v2): cinematic city-entrance banner (auto-hides)
   const [zoneBanner, setZoneBanner] = useState<{ id: string; name: string; landmark: string; unlockLevel: number; locked: boolean } | null>(null)
   // Crash feedback: timestamp of the last damage spike (drives a short red
@@ -433,6 +434,12 @@ export default function App() {
         setWreckFlash(true)
         setPhoneMsgs((m) => [{ from: 'GARAGE', text: 'She is back on the lift. That dent is going to cost you.' }, ...m].slice(0, 8))
         window.setTimeout(() => setWreckFlash(false), 2200)
+      },
+      onWasted: () => {
+        setWastedFlash(true)
+        setPhoneMsgs((m) => [{ from: 'DISPATCH', text: 'Shots fired — suspect down at the scene. Patched up at the garage.' }, ...m].slice(0, 8))
+        // matches the engine's 3.5s WASTED card timer
+        window.setTimeout(() => setWastedFlash(false), 3500)
       },
       onZoneEntered: (zoneId) => {
         const z = WORLD_ZONES.find((wz) => wz.id === zoneId)
@@ -1752,6 +1759,17 @@ export default function App() {
                     </div>
                   </div>
                 )}
+                {/* on-foot player health — cop gunfire drains it; 0 = WASTED */}
+                {(hud.hp < 100 || hud.heat > 0) && (
+                  <div className="mt-1.5">
+                    <div className="w-48 h-1.5 bg-slate-800 rounded">
+                      <div className={`h-full rounded ${hud.hp < 30 ? 'bg-red-500 nh-dmg-bar-crit' : 'bg-rose-400'}`} style={{ width: `${hud.hp}%` }} />
+                    </div>
+                    <div className={`text-[10px] mt-0.5 ${hud.hp < 30 ? 'text-red-400 font-bold nh-dmg-text-crit' : 'text-rose-300'}`}>
+                      {hud.hp < 30 ? `❤️ HEALTH ${hud.hp}% — GET TO THE CAR OR YOU'RE WASTED` : `❤️ HEALTH ${hud.hp}%`}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1793,6 +1811,15 @@ export default function App() {
                   <span className={`text-[9px] font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${hud.damage > 80 ? 'text-red-400 nh-dmg-text-crit' : hud.damage > 50 ? 'text-amber-300' : 'text-slate-300'}`}>{hud.damage}%</span>
                 </div>
               )}
+              {(hud.hp < 100 || (hud.heat > 0 && hud.onFoot)) && (
+                <div className="flex items-center gap-1 pointer-events-none">
+                  <span className="text-[10px]">❤️</span>
+                  <div className="w-16 h-1 bg-white/10 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${hud.hp < 30 ? 'bg-red-500 nh-dmg-bar-crit' : 'bg-rose-400'}`} style={{ width: `${hud.hp}%` }} />
+                  </div>
+                  <span className={`text-[9px] font-bold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${hud.hp < 30 ? 'text-red-400 nh-dmg-text-crit' : 'text-rose-300'}`}>{hud.hp}%</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1800,7 +1827,7 @@ export default function App() {
           {!isTouch && (
             <div className="absolute bottom-4 right-4 z-20 hud-panel text-[11px] text-slate-400 leading-relaxed">
               <b className="text-slate-200">WASD</b> drive · <b className="text-slate-200">SHIFT</b> nitro · <b className="text-slate-200">SPACE</b> handbrake · <b className="text-slate-200">R</b> unstuck<br />
-              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">U</b> home · <b className="text-slate-200">G</b> punch · <b className="text-slate-200">Q</b>/<b className="text-slate-200">TAB</b> weapon · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
+              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">U</b> home · <b className="text-slate-200">G</b> attack · <b className="text-slate-200">Q</b>/<b className="text-slate-200">TAB</b> weapon · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
             </div>
           )}
 
@@ -2019,6 +2046,31 @@ export default function App() {
                     {isTouch
                       ? 'Next time: when a drone grabs you, MASH the DRIFT button rapidly to break free — and never stop moving.'
                       : 'Next time: when a drone grabs you, MASH SPACE to break free — and never stop moving.'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* WASTED — gunned down on foot. Mirrors the ARRESTED card: the
+              engine has already respawned you at the garage; tap to skip. */}
+          {wastedFlash && (
+            <div
+              className="absolute inset-0 z-40 bg-red-950/60 backdrop-blur-[2px] flex items-center justify-center pointer-events-none"
+              onClick={() => setWastedFlash(false)}
+            >
+              <div className="text-center arrest-card busted-anim px-6">
+                <div className="arrest-scan" />
+                <div className="text-[10px] tracking-[0.55em] text-red-300/80 font-bold">HARBOR PATROL · SHOTS FIRED</div>
+                <div className="text-5xl md:text-6xl font-black text-red-400 tracking-[0.3em] mt-1 drop-shadow-[0_0_26px_rgba(255,45,85,0.9)]">WASTED</div>
+                <div className="mt-2 text-[11px] font-mono tracking-[0.25em] text-slate-300">GUNFIRE DOWN · REVIVED AT GARAGE 97 · CARRIED CASH FINED −$200</div>
+                <div className="mt-3 text-slate-200 text-sm max-w-sm mx-auto leading-relaxed">
+                  The Patrol answers street gunfire with gunfire.
+                  <br />
+                  <span className="text-cyan-300">
+                    {isTouch
+                      ? 'Stay in the car at ★3+ — on foot you are a target. Grab street cash before it fades.'
+                      : 'Stay in the car at ★3+ — on foot you are a target. Grab street cash before it fades.'}
                   </span>
                 </div>
               </div>
@@ -3273,7 +3325,7 @@ export default function App() {
               <button onClick={() => setShopTab('garage')} className={`shop-tab ${shopTab === 'garage' ? 'shop-tab-on' : ''}`}>🏁 MY GARAGE</button>
               <button onClick={() => setShopTab('themes')} className={`shop-tab ${shopTab === 'themes' ? 'shop-tab-on' : ''}`}>CITY THEMES</button>
               <button onClick={() => setShopTab('upgrades')} className={`shop-tab ${shopTab === 'upgrades' ? 'shop-tab-on' : ''}`}>UPGRADES</button>
-              <button onClick={() => setShopTab('weapons')} className={`shop-tab ${shopTab === 'weapons' ? 'shop-tab-on' : ''}`}>⚔️ MELEE</button>
+              <button onClick={() => setShopTab('weapons')} className={`shop-tab ${shopTab === 'weapons' ? 'shop-tab-on' : ''}`}>⚔️ WEAPONS</button>
             </div>
 
             {/* MY GARAGE — BayDay-style collection: every car in the game,

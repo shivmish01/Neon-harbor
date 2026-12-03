@@ -80,6 +80,8 @@ export interface HudState {
   boosting: boolean
   /** body damage 0-100 — HUD wrench bar; heavy damage bleeds speed, 100 = WRECKED */
   damage: number
+  /** on-foot player health 0-100 — police gunfire drains it, 0 = WASTED */
+  hp: number
   /** current camera mode — 2 = in-car cockpit (dash GPS shows only then) */
   camMode: 0 | 1 | 2
   /** Harbor Rides live fare state (taxi ride only): tip drift + violation count. */
@@ -112,6 +114,8 @@ export interface EngineHooks {
   onToast(msg: string, kind: 'info' | 'cash' | 'warn' | 'good'): void
   onBusted(): void
   onWrecked(): void
+  /** WASTED — gunned down on foot; App shows the red WASTED card. */
+  onWasted?(): void
   onLevelUp(level: number): void
   onMissionDone(name: string, reward: number): void
   onPressE(): void
@@ -170,14 +174,22 @@ export interface WeaponDef {
   price: number
   reach: number
   knock: number // knockdown velocity multiplier
-  cd: number // seconds between swings
+  cd: number // seconds between swings/shots
   tag: string
+  /** hitscan firearm — G fires a tracer instead of swinging a melee arc */
+  gun?: boolean
+  /** hold G to keep firing (SMG) — single-shot weapons retrigger per press */
+  auto?: boolean
+  /** bullet damage to the player-HP scale (cops use this against the player) */
+  dmg?: number
 }
 const WEAPONS: WeaponDef[] = [
   { id: 'fist', name: 'Bare Fists', icon: '👊', price: 0, reach: 2.5, knock: 1.0, cd: 0.6, tag: 'Free forever. Fast, light, quiet.' },
   { id: 'pipe', name: 'Steel Pipe', icon: '🔧', price: 250, reach: 3.0, knock: 1.4, cd: 0.7, tag: 'Longer swing, harder landing.' },
   { id: 'bat', name: 'Harbor Bat', icon: '🏏', price: 600, reach: 3.4, knock: 1.9, cd: 0.8, tag: 'Classic. Sends them flying.' },
   { id: 'katana', name: 'Neon Katana', icon: '🗡️', price: 1400, reach: 3.8, knock: 2.6, cd: 0.9, tag: 'Slow, theatrical, devastating.' },
+  { id: 'pistol', name: '9mm Pistol', icon: '🔫', price: 800, reach: 26, knock: 1.2, cd: 0.45, gun: true, dmg: 34, tag: 'Hitscan sidearm. One pull, one body — the Patrol answers in kind.' },
+  { id: 'smg', name: 'Harbor SMG', icon: '💥', price: 1900, reach: 22, knock: 0.9, cd: 0.12, gun: true, auto: true, dmg: 12, tag: 'Hold G — a wall of lead. Draws the whole Patrol.' },
 ]
 
 const MAX_SPEED = 40 // m/s (~144 km/h)
@@ -7242,8 +7254,13 @@ export class GameEngine {
       else if (this.onFoot) this.footInteract()
       else this.exitCar()
     }
-    // GTA street rule: G (or 👊 on touch) throws a punch on foot
-    if (k === 'g' && !this.paused && !this.attract && this.onFoot) this.punch()
+    // GTA street rule: G (or 👊 on touch) attacks on foot — melee swings,
+    // firearms fire a hitscan tracer instead
+    if (k === 'g' && !this.paused && !this.attract && this.onFoot) {
+      const w = this.currentWeapon()
+      if (w.gun) this.shoot()
+      else this.punch()
+    }
     if (k === 't' && !this.attract && !this.paused) this.skipTutorial()
     if (['arrowup', 'arrowdown', ' ', 'tab'].includes(k)) e.preventDefault()
   }
@@ -7520,6 +7537,15 @@ export class GameEngine {
     this.updateWorldCircuit(dt)
     this.updateDronesAndHeat(dt)
     this.updateEscalation(dt)
+    // Gun combat: tracer fade-out, street-cash pickups, police return fire,
+    // WASTED card timing, and slow on-foot HP regen after 4.5s unhurt
+    this.updateTracers(dt)
+    this.updateCashDrops(dt)
+    this.updateCopFire(dt)
+    if (this.wastedT > 0) this.wastedT = Math.max(0, this.wastedT - dt)
+    if (this.time - this.lastHurt > 4.5 && this.hp < 100 && this.wastedT <= 0) {
+      this.hp = Math.min(100, this.hp + 6 * dt)
+    }
     // GameBridge: external modules (phone, radio, real estate) tick with the sim
     for (const cb of this.bridgeTicks) cb(dt)
     // Horn & scream cooldowns
@@ -8545,6 +8571,18 @@ export class GameEngine {
   private footPunch: THREE.AnimationAction | null = null
   private footJump: THREE.AnimationAction | null = null
   private punchCd = 0
+  // =============== GUN COMBAT (pistol/SMG hitscan + police return fire) ===============
+  /** Tracer rounds — additive cylinders that fade out over ~90ms. */
+  private tracers: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; ttl: number; ttl0: number }[] = []
+  /** Cash bundles dropped by knocked-down pedestrians — walk over to grab. */
+  private cashDrops: { mesh: THREE.Mesh; amt: number; ttl: number }[] = []
+  /** On-foot player health. Cop gunfire drains it; 0 = WASTED. Regens slowly. */
+  private hp = 100
+  private lastHurt = -9
+  /** Per-cruiser fire cooldown so two cruisers don't shoot on the same frame. */
+  private copFireCd = new Map<object, number>()
+  /** WASTED card timer — world keeps simulating while the card shows. */
+  private wastedT = 0
   private footVel = new THREE.Vector3()
   private footVy = 0
   private footGrounded = true
@@ -8707,7 +8745,7 @@ export class GameEngine {
     if (this.driver) this.driver.visible = false
     if (!this.footHinted) {
       this.footHinted = true
-      this.hooks.onToast('On foot — WASD to run, SPACE to jump, G to swing. Walk up to any car and press F to take it', 'info')
+      this.hooks.onToast('On foot — WASD to run, SPACE to jump, G to attack. Walk up to any car and press F to take it', 'info')
     }
   }
 
@@ -8829,6 +8867,229 @@ export class GameEngine {
     }
   }
 
+  /** On-foot gunfire (G with pistol/SMG equipped): hitscan down the facing
+      direction. A tracer round streaks to the impact point; a downed
+      pedestrian drops street cash. Gunfire is LOUD — the fear ripple is twice
+      as wide as a punch and the Patrol escalates faster. */
+  shoot(): void {
+    if (!this.onFoot || this.attract || this.paused || this.busted || this.photoMode) return
+    if (this.punchCd > 0) return
+    const wpn = this.currentWeapon()
+    if (!wpn.gun) return
+    this.punchCd = wpn.cd
+    const mesh = this.footMesh
+    if (!mesh) return
+    if (this.footPunch) {
+      this.footPunch.reset()
+      this.footPunch.setEffectiveWeight(1)
+      this.footPunch.play()
+    }
+    const fx = Math.sin(mesh.rotation.y)
+    const fz = Math.cos(mesh.rotation.y)
+    // Muzzle: chest height, slightly forward of the body
+    const mx = mesh.position.x + fx * 0.5
+    const mz = mesh.position.z + fz * 0.5
+    const my = 1.35
+    let hit: typeof this.peds[number] | null = null
+    let hitD = wpn.reach
+    for (const p of this.peds) {
+      if (p.state !== 0) continue
+      const dx = p.x - mx
+      const dz = p.z - mz
+      const d = Math.hypot(dx, dz)
+      if (d > wpn.reach || d < 0.01) continue
+      // Narrow cone — a gun points, it doesn't sweep
+      const dot = (dx / d) * fx + (dz / d) * fz
+      if (dot < 0.94) continue
+      if (d < hitD) { hit = p; hitD = d }
+    }
+    const ix = mx + fx * hitD
+    const iz = mz + fz * hitD
+    const iy = hit ? 1.1 : 1.35
+    this.spawnTracer(mx, my, mz, ix, iy, iz, 0xffe27a)
+    this.synth.shot(wpn.auto ?? false)
+    this.shake = Math.min(this.shake + 0.1, 0.6)
+    if (hit) {
+      const dx = hit.x - mx
+      const dz = hit.z - mz
+      const d = Math.max(0.01, Math.hypot(dx, dz))
+      hit.state = 1
+      hit.ht = 0
+      hit.hvx = (dx / d) * 4.2 * wpn.knock
+      hit.hvz = (dz / d) * 4.2 * wpn.knock
+      hit.hvy = 3.6 * wpn.knock
+      hit.hspin = (Math.random() > 0.5 ? 1 : -1) * (3 + Math.random() * 3)
+      hit.walk.stop()
+      hit.idle?.stop()
+      hit.pausing = false
+      hit.panicT = 4
+      this.spawnCashDrop(hit.x, hit.z, 10 + Math.floor(Math.random() * 31))
+      this.speakPanic(true)
+      if (this.heatAllowed) {
+        this.heat = Math.min(5, this.heat + 1)
+        this.hooks.onToast(`Shots fired with the ${wpn.name} — the Patrol is coming (+1★)`, 'warn')
+      }
+    } else if (this.heatAllowed) {
+      this.heat = Math.min(5, this.heat + 0.2)
+    }
+    // Gunfire panic: a 30m ripple — everyone bolts, walkers sprint
+    for (const p of this.peds) {
+      if (p.state !== 0) continue
+      const pdx = p.x - mx
+      const pdz = p.z - mz
+      if (pdx * pdx + pdz * pdz > 900) continue
+      p.panicT = 4 + Math.random() * 2
+      p.pausing = false
+      p.idle?.stop()
+      p.walk.reset().play()
+    }
+    this.speakPanic(true)
+  }
+
+  /** A short-lived additive tracer round between muzzle and impact, plus a
+      muzzle flash so every shot reads on screen. */
+  private spawnTracer(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: number): void {
+    const len = Math.max(0.1, Math.hypot(x1 - x0, y1 - y0, z1 - z0))
+    const geom = new THREE.CylinderGeometry(0.09, 0.04, len, 5)
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })
+    const mesh = new THREE.Mesh(geom, mat)
+    mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+    const dir = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0).normalize()
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
+    this.scene.add(mesh)
+    this.tracers.push({ mesh, mat, ttl: 0.13, ttl0: 0.13 })
+    // Muzzle flash: a bright additive burst at the gun's mouth, dies fast
+    const flashGeom = new THREE.SphereGeometry(0.28, 8, 8)
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })
+    const flash = new THREE.Mesh(flashGeom, flashMat)
+    flash.position.set(x0, y0, z0)
+    this.scene.add(flash)
+    this.tracers.push({ mesh: flash, mat: flashMat, ttl: 0.07, ttl0: 0.07 })
+  }
+
+  private updateTracers(dt: number): void {
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const t = this.tracers[i]
+      t.ttl -= dt
+      t.mat.opacity = 0.95 * Math.max(0, t.ttl / t.ttl0)
+      if (t.ttl <= 0) {
+        this.scene.remove(t.mesh)
+        t.mesh.geometry.dispose()
+        t.mat.dispose()
+        this.tracers.splice(i, 1)
+      }
+    }
+  }
+
+  /** A glowing cash bundle where a pedestrian went down — walk over it to grab. */
+  private spawnCashDrop(x: number, z: number, amt: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffc233, transparent: true })
+    )
+    mesh.position.set(x, 0.35, z)
+    this.scene.add(mesh)
+    this.cashDrops.push({ mesh, amt, ttl: 20 })
+  }
+
+  private updateCashDrops(dt: number): void {
+    const fp = this.onFoot && this.footMesh ? this.footMesh.position : null
+    for (let i = this.cashDrops.length - 1; i >= 0; i--) {
+      const c = this.cashDrops[i]
+      c.ttl -= dt
+      c.mesh.rotation.y += dt * 3
+      const mat = c.mesh.material as THREE.MeshBasicMaterial
+      mat.opacity = Math.min(1, c.ttl / 4)
+      if (fp) {
+        const dx = c.mesh.position.x - fp.x
+        const dz = c.mesh.position.z - fp.z
+        if (dx * dx + dz * dz < 6.25) {
+          this.grantCash(c.amt)
+          this.hooks.onToast(`+$${c.amt} street cash`, 'cash')
+          c.ttl = 0
+        }
+      }
+      if (c.ttl <= 0) {
+        this.scene.remove(c.mesh)
+        c.mesh.geometry.dispose()
+        mat.dispose()
+        this.cashDrops.splice(i, 1)
+      }
+    }
+  }
+
+  /** Police return fire: at ★3+ cruisers shoot at an on-foot player. Each
+      cruiser fires on its own cooldown; a hit drains HP, a near miss still
+      streaks a tracer past your shoulder. */
+  private updateCopFire(dt: number): void {
+    if (!this.onFoot || !this.footMesh || this.busted || this.wastedT > 0) return
+    if (this.heat < 3 || !this.heatAllowed) return
+    const fp = this.footMesh.position
+    for (const c of this.cruisers) {
+      const dx = c.pos.x - fp.x
+      const dz = c.pos.z - fp.z
+      const d2 = dx * dx + dz * dz
+      if (d2 > 900) continue // 30m engagement range
+      const cd = (this.copFireCd.get(c) ?? 0) - dt
+      if (cd > 0) { this.copFireCd.set(c, cd); continue }
+      this.copFireCd.set(c, 0.8 + Math.random() * 0.6)
+      if (Math.random() < 0.65) {
+        // Hit — tracer straight into the player, HP drains
+        this.spawnTracer(c.pos.x, 1.3, c.pos.z, fp.x, 1.2, fp.z, 0xff6655)
+        this.synth.shot(true)
+        this.hurtPlayer(3 + Math.random() * 4)
+      } else {
+        // Near miss — a round cracks past your shoulder
+        const ox = (Math.random() - 0.5) * 3
+        const oz = (Math.random() - 0.5) * 3
+        this.spawnTracer(c.pos.x, 1.3, c.pos.z, fp.x + ox, 1.2, fp.z + oz, 0xff6655)
+        this.synth.shot(true)
+      }
+    }
+  }
+
+  /** Damage the on-foot player. 0 HP = WASTED. */
+  private hurtPlayer(dmg: number): void {
+    if (this.wastedT > 0) return
+    this.hp = Math.max(0, this.hp - dmg)
+    this.lastHurt = this.time
+    this.synth.hurt()
+    this.shake = Math.min(this.shake + 0.25, 0.9)
+    if (this.hp <= 0) this.wasted()
+  }
+
+  /** WASTED — gunned down on foot. Fine comes out of carried cash, the Patrol
+      forgets you, and you wake up patched at the garage with your car. */
+  private wasted(): void {
+    const save = this.hooks.getSave()
+    const fine = Math.min(save.cash, 200)
+    save.cash -= fine
+    this.hooks.commit()
+    if (this.mission) this.cancelMission()
+    this.heat = 0
+    this.bustedMeter = 0
+    this.hp = 100
+    this.wastedT = 3.5
+    // Both the player AND the car teleport home — BayDay hospital rule
+    this.car.position.set(this.garagePos.x, 0, this.garagePos.z + 19)
+    this.car.rotation.y = Math.PI
+    // Back in the driver's seat (enterOwnCar teardown, inlined)
+    this.onFoot = false
+    if (this.footMesh) this.footMesh.visible = false
+    if (this.driver) this.driver.visible = true
+    this.glowLight.intensity = 2.2
+    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.34
+    this.headSpot.intensity = 420
+    this.headL.intensity = 42
+    this.headR.intensity = 42
+    this.pos.copy(this.car.position)
+    this.heading = this.car.rotation.y
+    this.vel.set(0, 0, 0)
+    this.synth.busted()
+    this.hooks.onToast(`WASTED — patched up at the garage (−$${fine})`, 'warn')
+    this.hooks.onWasted?.()
+  }
+
   /** Walk the streets. Called from updateCar while onFoot. */
   private updateOnFoot(dt: number): void {
     const mesh = this.footMesh
@@ -8915,6 +9176,11 @@ export class GameEngine {
     // Animations: idle <-> walk <-> run three-way blend follows real speed;
     // a punch overlays on top and fades itself out.
     this.punchCd = Math.max(0, this.punchCd - dt)
+    // SMG hold-fire: G held keeps the trigger pulled
+    if (this.punchCd <= 0 && this.onFoot && !this.attract && !this.paused && !this.busted) {
+      const w = this.currentWeapon()
+      if (w.gun && w.auto && this.keys.has('g')) this.shoot()
+    }
     if (this.footMixer) {
       this.tickMixer(this.footMixer, mesh, mesh.position.x, mesh.position.z, dt)
       const wRun = Math.max(0, Math.min((sp - 3.2) / 2.2, 1))
@@ -11388,6 +11654,7 @@ export class GameEngine {
       xpNext: xpForLevel(save.level),
       heat: Math.round(this.heat * 10) / 10,
       heatStars: Math.floor(this.heat),
+      hp: Math.round(this.hp),
       bustedProgress: Math.min(this.bustedMeter / 2.5, 1),
       boost: Math.round(this.boost),
       shards: save.shards.length,

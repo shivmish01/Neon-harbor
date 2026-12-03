@@ -524,6 +524,17 @@ export class Synth {
     this.blip(120, 0.15, 'sawtooth', 0.2, 0, 60)
   }
 
+  /** Gunshot: sharp crack + short noise tail. auto = lighter SMG bark. */
+  shot(auto = false): void {
+    this.blip(auto ? 900 : 620, auto ? 0.06 : 0.09, 'square', auto ? 0.12 : 0.2, 0, 2400)
+    this.blip(140, 0.12, 'sawtooth', 0.14, 0.01, 70)
+  }
+
+  /** Player takes a bullet: low punchy thump. */
+  hurt(): void {
+    this.blip(95, 0.18, 'sawtooth', 0.22, 0, 55)
+  }
+
   horn(): void {
     this.blip(392, 0.2, 'square', 0.14)
     this.blip(494, 0.24, 'square', 0.14, 0.03)
