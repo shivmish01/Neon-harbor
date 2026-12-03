@@ -1195,8 +1195,15 @@ export default function App() {
           <div className="text-fuchsia-500 tracking-[0.4em] mt-2 text-sm md:text-base">FIRST LIGHT</div>
           <img src="logos/vplaygg.svg" alt="vplay.gg exclusive" className="h-7 md:h-8 mt-4 opacity-95" draggable={false} />
           <p className="nh-boot-desc text-slate-300 mt-6 max-w-md text-center px-4 text-sm leading-relaxed">
-            An open-world neon port city. Run courier jobs, race the harbor, outrun the Patrol — and build your legend.
+            {isTouch
+              ? 'An open-world neon port city. Run jobs, race, steal cars, fly the helicopter — outrun the Patrol and build your legend.'
+              : 'An open-world neon port city. Run courier jobs, race the harbor, steal cars, fly the helicopter, outrun the Patrol — and build your legend.'}
           </p>
+          <div className="mt-2 max-w-md px-4 text-center text-[10px] tracking-wider text-slate-500">
+            {isTouch
+              ? '🕹️ Left stick to drive · on-screen buttons for everything — 📱 phone · 🏠 homes · ⇄ weapons · F steals cars'
+              : 'WASD drive · SHIFT nitro · SPACE handbrake · F on foot · TAB weapon wheel · O phone · Y radio · U home'}
+          </div>
           {assetsReady ? (
             <>
               <button
