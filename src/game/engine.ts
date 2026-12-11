@@ -491,6 +491,64 @@ export class GameEngine {
   // larger solid create narrow pockets the car can wedge into but never escape
   // (car radius ~1.6). Skip a small prop when it hugs a real blocker — the car
   // cannot physically pass through a gap that tight anyway.
+  /**
+   * Register a collider for every mesh in the zone that has real volume.
+   * Deliberately conservative: flat paint, decals, additive glows, ground and
+   * road planes are skipped, and anything already covered by a building box is
+   * skipped. Dynamic objects (traffic, pedestrians, the hero) are excluded by
+   * root so their moving bodies never leave a static ghost behind.
+   */
+  private sweepColliders(parent: THREE.Group): void {
+    const dyn = new Set<THREE.Object3D>()
+    for (const t of this.traffic) dyn.add(t.mesh)
+    for (const pd of this.peds) dyn.add(pd.mesh)
+    if (this.footMesh) dyn.add(this.footMesh)
+    const covered = new Set<string>()
+    for (const b of this.buildings) covered.add(`${Math.round((b.minX + b.maxX) / 2)},${Math.round((b.minZ + b.maxZ) / 2)}`)
+    const box = new THREE.Box3()
+    let added = 0
+    parent.updateMatrixWorld(true)
+    parent.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || !m.geometry) return
+      if (m.userData?.noCollide) return
+      const mat = m.material as THREE.Material | THREE.Material[]
+      const one = Array.isArray(mat) ? mat[0] : mat
+      const anyMat = one as THREE.MeshStandardMaterial
+      if (!one || one.transparent || anyMat.blending === THREE.AdditiveBlending) return
+      // skip anything parented under a moving object
+      let p: THREE.Object3D | null = m
+      for (let i = 0; i < 8 && p; i++) {
+        if (dyn.has(p)) return
+        p = p.parent
+      }
+      box.setFromObject(m)
+      const w = box.max.x - box.min.x
+      const d = box.max.z - box.min.z
+      const h = box.max.y - box.min.y
+      // 0.22 not 0.45: low slabs (loading docks, hazard blocks, plinths) are
+      // chest-height to a pedestrian and were being walked through. Road paint
+      // sits at ~0.02 and kerb pads at 0.16, so both still pass.
+      if (h < 0.22 || w < 0.28 || d < 0.28) return
+      if (w > 70 || d > 70) return // roads, plaza slabs, ground
+      const cx = (box.min.x + box.max.x) / 2
+      const cz = (box.min.z + box.max.z) / 2
+      const key = `${Math.round(cx)},${Math.round(cz)}`
+      if (covered.has(key)) return
+      covered.add(key)
+      this.addPropCollider({ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z })
+      added++
+    })
+    if (added > 0) console.info(`[collide] swept ${added} extra solids in this zone`)
+  }
+
+  private clearParkedCarBox(): void {
+    if (!this.parkedCarBox) return
+    const i = this.buildings.indexOf(this.parkedCarBox)
+    if (i >= 0) this.buildings.splice(i, 1)
+    this.parkedCarBox = null
+  }
+
   private addPropCollider(box: AABB): void {
     const w = box.maxX - box.minX
     const d = box.maxZ - box.minZ
@@ -3802,6 +3860,11 @@ export class GameEngine {
     // 8) Zone street furniture — the props that make a sidewalk READ as a
     //    place: London phone boxes, Tokyo vending machines, Mumbai stalls.
     this.buildZoneFurniture(zone, city)
+    // Anything visible in this zone that has real volume becomes solid. Per-prop
+    // colliders were added by hand for the big pieces; this sweep closes the
+    // rest of the gap (benches, planters, parked cars, kiosks, AC units) so the
+    // player cannot walk through the city.
+    this.sweepColliders(city)
     this.buildZoneStreetlife(zone, city)
     this.buildZoneRoadStyle(zone, city)
 
@@ -6413,6 +6476,9 @@ export class GameEngine {
   private glowDisc: THREE.Mesh | null = null
   private neonStrips: THREE.Mesh[] = []
   private carModel: THREE.Group | null = null
+  /** Collider for the car you just stepped out of — it is not traffic and not
+      scenery, so without this box you can walk straight through your own ride. */
+  private parkedCarBox: AABB | null = null
 
   /** Swap the player car body for the skin's real 3D model (Kenney car kit). */
   private applyCarModel(): void {
@@ -7005,6 +7071,20 @@ export class GameEngine {
       const z = WORLD_ZONES.find((wz) => wz.id === this.lastZoneId)
       if (z) this.applyZoneAtmosphere(z)
     }
+  }
+
+  /** The theme mix currently on screen (mid-blend if a transition is live). */
+  private currentMix(): ThemeMix {
+    if (this.themeFrom && this.themeTo && this.themeBlend < 1)
+      return this.lerpMix(this.themeFrom, this.themeTo, this.themeBlend)
+    if (this.themeTo) return this.themeTo
+    return this.themeMixOf(this.targetTheme ?? getTheme(this.hooks.getSave().theme))
+  }
+
+  /** 0 in full day themes, 1 at night — scales every hard headlight/underglow
+      write so day cities never get a blown-white hotspot on the tarmac. */
+  private darkness(): number {
+    return Math.min(1, this.currentMix().headSpot / 250)
   }
 
   private themeMixOf(t: ReturnType<typeof getTheme>): ThemeMix {
@@ -7602,10 +7682,11 @@ export class GameEngine {
       // 85%+: headlights flicker; 95%+: the left one dies. Restored on repair
       // via applyDamageLook (which every repair path calls).
       if (this.damage >= 85) {
+        const dk = this.darkness()
         const flick = Math.random() < 0.1 ? 0.12 : 1
-        this.headL.intensity = 42 * flick
-        this.headR.intensity = 42 * flick
-        this.headSpot.intensity = 60 * (Math.random() < 0.08 ? 0.25 : 1)
+        this.headL.intensity = 42 * flick * dk
+        this.headR.intensity = 42 * flick * dk
+        this.headSpot.intensity = 60 * (Math.random() < 0.08 ? 0.25 : 1) * dk
         this.headL.visible = this.damage < 95 && !this.lowPower
       }
     }
@@ -8727,6 +8808,21 @@ export class GameEngine {
     this.footMesh.position.y = 0
     this.footMesh.rotation.y = this.heading
     this.footMesh.visible = true
+    // Your own car becomes solid the moment you step out. Axis-aligned box that
+    // covers the rotated body, so walking into any side of it is blocked.
+    this.clearParkedCarBox()
+    {
+      const ch = Math.abs(Math.cos(this.heading))
+      const sh = Math.abs(Math.sin(this.heading))
+      const hw = 1.05 * ch + 2.35 * sh
+      const hd = 1.05 * sh + 2.35 * ch
+      const box: AABB = {
+        minX: this.pos.x - hw, maxX: this.pos.x + hw,
+        minZ: this.pos.z - hd, maxZ: this.pos.z + hd,
+      }
+      this.buildings.push(box)
+      this.parkedCarBox = box
+    }
     this.footVel.set(0, 0, 0)
     this.footVy = 0
     this.footGrounded = true
@@ -8752,14 +8848,17 @@ export class GameEngine {
   /** Slide back behind the wheel. */
   private enterOwnCar(): void {
     this.onFoot = false
+    this.clearParkedCarBox()
     if (this.footMesh) this.footMesh.visible = false
     if (this.driver) this.driver.visible = true
-    // Full underglow + beams return with the driver (night theme mix value)
-    this.glowLight.intensity = 2.2
-    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.34
-    this.headSpot.intensity = 420
-    this.headL.intensity = 42
-    this.headR.intensity = 42
+    // Underglow + beams return with the driver — scaled by the live theme's
+    // darkness so a day/golden city never gets a whiteout hotspot ahead.
+    const k = this.darkness()
+    this.glowLight.intensity = 0.5 + 1.7 * k
+    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.1 + 0.24 * k
+    this.headSpot.intensity = 420 * k
+    this.headL.intensity = 6 + 36 * k
+    this.headR.intensity = 6 + 36 * k
     // The parked car never moved — put the drivable state back on it
     this.pos.copy(this.car.position)
     this.heading = this.car.rotation.y
@@ -9073,15 +9172,17 @@ export class GameEngine {
     // Both the player AND the car teleport home — BayDay hospital rule
     this.car.position.set(this.garagePos.x, 0, this.garagePos.z + 19)
     this.car.rotation.y = Math.PI
-    // Back in the driver's seat (enterOwnCar teardown, inlined)
+    // Back in the driver's seat (enterOwnCar teardown, inlined) — theme-scaled
     this.onFoot = false
+    this.clearParkedCarBox()
     if (this.footMesh) this.footMesh.visible = false
     if (this.driver) this.driver.visible = true
-    this.glowLight.intensity = 2.2
-    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.34
-    this.headSpot.intensity = 420
-    this.headL.intensity = 42
-    this.headR.intensity = 42
+    const k = this.darkness()
+    this.glowLight.intensity = 0.5 + 1.7 * k
+    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.1 + 0.24 * k
+    this.headSpot.intensity = 420 * k
+    this.headL.intensity = 6 + 36 * k
+    this.headR.intensity = 6 + 36 * k
     this.pos.copy(this.car.position)
     this.heading = this.car.rotation.y
     this.vel.set(0, 0, 0)
@@ -9158,13 +9259,36 @@ export class GameEngine {
     // Buildings: same circle-vs-AABB push as the car, pedestrian radius
     const R = 0.45
     for (const b of this.buildings) {
-      const nx = Math.max(b.minX, Math.min(mesh.position.x, b.maxX))
-      const nz = Math.max(b.minZ, Math.min(mesh.position.z, b.maxZ))
-      const dx = mesh.position.x - nx
-      const dz = mesh.position.z - nz
+      const cx = mesh.position.x
+      const cz = mesh.position.z
+      // Broad reject first
+      if (cx < b.minX - R || cx > b.maxX + R || cz < b.minZ - R || cz > b.maxZ + R) continue
+      const inX = cx > b.minX && cx < b.maxX
+      const inZ = cz > b.minZ && cz < b.maxZ
+      if (inX && inZ) {
+        // Point is INSIDE the box — nearest-point math returns a zero push
+        // here, which is exactly why you could walk straight through a car or
+        // a slab: once inside, nothing could ever eject you. Eject along the
+        // shallowest face instead.
+        const pxl = cx - b.minX
+        const pxr = b.maxX - cx
+        const pzl = cz - b.minZ
+        const pzr = b.maxZ - cz
+        const m = Math.min(pxl, pxr, pzl, pzr)
+        if (m === pxl) mesh.position.x = b.minX - R
+        else if (m === pxr) mesh.position.x = b.maxX + R
+        else if (m === pzl) mesh.position.z = b.minZ - R
+        else mesh.position.z = b.maxZ + R
+        continue
+      }
+      // Outside, near a face or corner: slide along it
+      const nx = Math.max(b.minX, Math.min(cx, b.maxX))
+      const nz = Math.max(b.minZ, Math.min(cz, b.maxZ))
+      const dx = cx - nx
+      const dz = cz - nz
       const d2 = dx * dx + dz * dz
-      if (d2 < R * R) {
-        const d = Math.sqrt(d2) || 0.001
+      if (d2 < R * R && d2 > 1e-8) {
+        const d = Math.sqrt(d2)
         mesh.position.x += (dx / d) * (R - d)
         mesh.position.z += (dz / d) * (R - d)
       }
