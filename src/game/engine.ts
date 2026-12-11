@@ -258,6 +258,8 @@ interface ThemeMix {
   /** lane-marking paint (pale at night, dark by day) + sidewalk slab color */
   lane: number
   walk: number
+  /** city albedo tint: true texture colors by day, cool moonlit cast at night */
+  cityTint: number
 }
 
 interface Drone {
@@ -290,6 +292,9 @@ interface TrafficCar {
   nmCooldown: number
   /** horn yield: drift toward the road edge for this many seconds */
   yieldT: number
+  /** panic: a fast/drifting player car (or nearby gunfire) scares this civilian
+      into flooring it and hugging the road edge for this many seconds */
+  panicT: number
   /** world-circuit city this car belongs to — only the active city's cars drive */
   zone: string
   /** vice steal: what this car is, so the player can jack it (N) */
@@ -6628,7 +6633,7 @@ export class GameEngine {
       }
       g.visible = false
       this.scene.add(g)
-      this.traffic.push({ mesh: g, axis, lane, dir, speed: 0, cruise: 8 + rand() * 4, nmCooldown: 0, yieldT: 0, zone: zone.id, style, color })
+      this.traffic.push({ mesh: g, axis, lane, dir, speed: 0, cruise: 8 + rand() * 4, nmCooldown: 0, yieldT: 0, panicT: 0, zone: zone.id, style, color })
     }
   }
 
@@ -7118,10 +7123,13 @@ export class GameEngine {
       stars: day ? 0 : 0.75,
       // Vibrant Night City: pale cyan-white paint (#E8F0F7) on dark asphalt so
       // markings stay readable at speed; dark paint by day on the light tarmac.
-      lane: day ? 0x46536b : 0xe8f0f7,
+      lane: day ? 0x46536b : 0xd6e2ee,
       // Sidewalks must never merge with the road: clearly lighter blue-grey at
       // night, slightly darker than the sunlit ground by day.
       walk: day ? 0x6b7683 : 0x55616f,
+      // Buildings show their true palette colors in daylight; the cool cast
+      // belongs to night only (it was washing day facades into flat pale slabs).
+      cityTint: day ? 0xffffff : dayGolden ? 0xfff4e0 : 0xb9c3d6,
       // Warmer, more present streetlight pools on the night asphalt (#FFC16B).
       pool: day ? 0 : 0.22,
     }
@@ -7143,6 +7151,7 @@ export class GameEngine {
       cloudColor: cl(a.cloudColor, b.cloudColor), cloudOpacity: nm(a.cloudOpacity, b.cloudOpacity),
       stars: nm(a.stars, b.stars),
       lane: cl(a.lane, b.lane), walk: cl(a.walk, b.walk),
+      cityTint: cl(a.cityTint, b.cityTint),
     }
   }
 
@@ -7185,6 +7194,7 @@ export class GameEngine {
     if (this.stars) (this.stars.material as THREE.PointsMaterial).opacity = m.stars
     if (this.laneMat) this.laneMat.color.setHex(m.lane)
     if (this.walkMat) this.walkMat.color.setHex(m.walk)
+    this.assets.cityMaterial.color.setHex(m.cityTint)
   }
 
   /** Repaint the sky gradient for an in-between theme mix. */
@@ -9042,6 +9052,13 @@ export class GameEngine {
       p.idle?.stop()
       p.walk.reset().play()
     }
+    // Shots scare drivers too: civilian traffic in earshot floors it
+    for (const t of this.traffic) {
+      if (t.zone !== this.lastZoneId) continue
+      const tdx = t.mesh.position.x - mx
+      const tdz = t.mesh.position.z - mz
+      if (tdx * tdx + tdz * tdz < 900) t.panicT = 3.5
+    }
     this.speakPanic(true)
   }
 
@@ -9648,7 +9665,18 @@ export class GameEngine {
           break
         }
       }
-      let target = blocked ? 0 : t.cruise * (this.rushActive ? 0.45 : 1)
+      // Panic: a player car bearing down fast (or drifting past) scares the
+      // civilian — they floor it and swerve to the edge instead of politely
+      // stopping in the lane. Gunfire panics them too (see shoot()/punch).
+      t.panicT = Math.max(0, t.panicT - dt)
+      if (!this.onFoot) {
+        const pdx = this.pos.x - p.x
+        const pdz = this.pos.z - p.z
+        const pKmh = this.vel.length() * 3.6
+        if (pdx * pdx + pdz * pdz < 22 * 22 && (pKmh > 80 || (this.keys.has(' ') && pKmh > 35))) t.panicT = 1.8
+      }
+      if (t.panicT > 0 && blocked) { blocked = false; t.yieldT = Math.max(t.yieldT, 0.8) }
+      let target = blocked ? 0 : t.cruise * (this.rushActive ? 0.45 : 1) * (t.panicT > 0 ? 1.75 : 1)
       if (lightCap !== null) target = Math.min(target, lightCap)
       // Car-following: never rear-end the car ahead in the same lane — queues
       // form naturally at red lights, accidents and rush-hour crawl.
@@ -9665,7 +9693,8 @@ export class GameEngine {
         }
       }
       const braking = blocked || (lightCap !== null && lightCap < t.speed)
-      t.speed += (target - t.speed) * Math.min(dt * (braking ? 5 : 0.8), 1)
+      // Panic accel 2.5 (vs cruise 0.8): a scared driver PUNCHES it, no lazy ramp
+      t.speed += (target - t.speed) * Math.min(dt * (braking ? 5 : t.panicT > 0 ? 2.5 : 0.8), 1)
       // Horn yield: drift toward the road edge to let the player through
       t.yieldT = Math.max(0, t.yieldT - dt)
       if (t.yieldT > 0) {
@@ -9950,7 +9979,7 @@ export class GameEngine {
         g.rotation.y = dir > 0 ? 0 : Math.PI
       }
       this.scene.add(g)
-      const car: TrafficCar = { mesh: g, axis, lane, dir, speed: 0, cruise: 8 + Math.random() * 3, nmCooldown: 0, yieldT: 0, zone: this.lastZoneId, style, color: style === 'taxi' ? 0xf59e0b : cols[i % cols.length] }
+      const car: TrafficCar = { mesh: g, axis, lane, dir, speed: 0, cruise: 8 + Math.random() * 3, nmCooldown: 0, yieldT: 0, panicT: 0, zone: this.lastZoneId, style, color: style === 'taxi' ? 0xf59e0b : cols[i % cols.length] }
       this.traffic.push(car)
       this.rushCars.push(car)
     }
@@ -12726,6 +12755,9 @@ export class GameEngine {
     this.cruiserNearest = 999
     const flash = Math.floor(this.time * 2.5) % 2 === 0
     const active = this.heat >= 2
+    // Veteran players get sharper pursuit: +0.08 m/s per level, capped +2.5 —
+    // a level-30 runner can't cruise away from ★★ the way a rookie can.
+    const lvlBoost = Math.min((this.hooks.getSave().level ?? 1) * 0.08, 2.5)
     for (const c of this.cruisers) {
       // Flashing light bars
       ;(c.barL.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff3355 : 0x550f16)
@@ -12749,7 +12781,7 @@ export class GameEngine {
 
       let speed = 9
       if (active && dist < 140) {
-        speed = 15 + this.heat * 2.5
+        speed = 15 + this.heat * 2.5 + lvlBoost
         // Steer toward player: blend axis alignment
         const desired = Math.atan2(toPlayer.x, toPlayer.z)
         let diff = desired - c.heading
