@@ -2654,29 +2654,49 @@ export class GameEngine {
       c.width = 128; c.height = 256
       const g = c.getContext('2d')
       if (!g) return null
-      g.fillStyle = '#232b38'
+      // Subtle vertical curtain-wall gradient + structural pilasters for depth
+      const bg = g.createLinearGradient(0, 0, 0, 256)
+      bg.addColorStop(0, '#2a3348')
+      bg.addColorStop(0.55, '#1d2436')
+      bg.addColorStop(1, '#121624')
+      g.fillStyle = bg
       g.fillRect(0, 0, 128, 256)
+      g.fillStyle = 'rgba(8,12,24,0.45)'
+      for (let x = 0; x < 128; x += 16) g.fillRect(x, 0, 3, 256)
       const cols = 8, rows = 22
       for (let y = 0; y < rows; y++) {
+        // Occasional dark mechanical floor band breaks up repetitive grids
+        const mechFloor = y === 7 || y === 15
+        const floorLitChance = mechFloor ? 0.06 : 0.42
         for (let x = 0; x < cols; x++) {
-          const lit = rand() < 0.38
-          g.fillStyle = lit ? (rand() < 0.7 ? '#ffd489' : '#bfe0ff') : '#151b26'
-          g.fillRect(6 + x * 15, 8 + y * 11, 9, 6)
+          const lit = rand() < floorLitChance
+          if (lit) {
+            const roll = rand()
+            g.fillStyle = roll < 0.52 ? '#ffd489' : roll < 0.78 ? '#7be4ff' : roll < 0.92 ? '#ff6ec7' : '#c4b5fd'
+          } else {
+            g.fillStyle = '#121724'
+          }
+          g.fillRect(5 + x * 16, 7 + y * 11, 9, 6)
         }
       }
-      return new THREE.CanvasTexture(c)
+      const tex = new THREE.CanvasTexture(c)
+      tex.colorSpace = THREE.SRGBColorSpace
+      return tex
     })()
     const geom = new THREE.BoxGeometry(1, 1, 1)
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff, map: facade ?? undefined, emissive: 0xffffff,
-      emissiveMap: facade ?? undefined, emissiveIntensity: 0.55, roughness: 0.9,
+      emissiveMap: facade ?? undefined, emissiveIntensity: 0.55, roughness: 0.85, metalness: 0.12,
     })
     this.scene.userData.skylineMat = mat // theme hook: dim window glow by day
     const count = 64
     const inst = new THREE.InstancedMesh(geom, mat, count * 2)
     const m4 = new THREE.Matrix4()
+    const tCol = new THREE.Color()
     let idx = 0
     const antennaSpots: { x: number; z: number; y: number; h: number }[] = []
+    const crownSpots: { x: number; z: number; y: number; w: number; col: number }[] = []
+    const crownPalette = [0x22d3ee, 0xff2d95, 0xc084fc, 0xffba66]
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + rand() * 0.1
       const r = 480 + rand() * 260
@@ -2687,21 +2707,53 @@ export class GameEngine {
       const w = 24 + rand() * 40
       const x = Math.cos(ang) * r
       const z = Math.sin(ang) * r
+      // Per-tower architectural contrast & twilight undertone variation
+      const lum = 0.68 + rand() * 0.36
+      const hueShift = (rand() - 0.5) * 0.12
+      tCol.setRGB(lum * (0.94 + hueShift), lum * 0.96, lum * (1.06 - hueShift * 0.5))
       m4.makeScale(w, h, w)
       m4.setPosition(x, h / 2 - 2, z)
-      inst.setMatrixAt(idx++, m4)
+      inst.setMatrixAt(idx, m4)
+      inst.setColorAt(idx, tCol)
+      idx++
       // rooftop setback tier on the taller towers
+      let topY = h - 2
+      let topW = w
       if (h > 90) {
         const th = h * (0.18 + rand() * 0.14)
         m4.makeScale(w * 0.55, th, w * 0.55)
         m4.setPosition(x, h - 2 + th / 2, z)
-        inst.setMatrixAt(idx++, m4)
+        inst.setMatrixAt(idx, m4)
+        inst.setColorAt(idx, tCol.clone().multiplyScalar(1.08))
+        idx++
+        topY = h - 2 + th
+        topW = w * 0.55
+      }
+      if (h > 105 && rand() < 0.65) {
+        crownSpots.push({ x, z, y: topY - 1.2, w: topW * 1.03, col: crownPalette[i % crownPalette.length] })
       }
       if (rand() < 0.5) antennaSpots.push({ x, z, y: h - 2 + (h > 90 ? h * 0.25 : 0), h: 12 + rand() * 18 })
     }
     inst.count = idx
     inst.instanceMatrix.needsUpdate = true
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true
     this.scene.add(inst)
+    // Slim Synth-Noir neon crown bands on the tallest distant skyline towers
+    if (crownSpots.length > 0) {
+      const crownMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72, fog: true })
+      const crowns = new THREE.InstancedMesh(geom, crownMat, crownSpots.length)
+      crownSpots.forEach((cr, i) => {
+        m4.makeScale(cr.w, 2.2, cr.w)
+        m4.setPosition(cr.x, cr.y, cr.z)
+        crowns.setMatrixAt(i, m4)
+        tCol.setHex(cr.col)
+        crowns.setColorAt(i, tCol)
+      })
+      crowns.instanceMatrix.needsUpdate = true
+      if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true
+      this.scene.add(crowns)
+      this.scene.userData.skylineCrownMat = crownMat
+    }
     const antGeom = new THREE.CylinderGeometry(0.4, 0.8, 1, 4)
     const antMat = new THREE.MeshStandardMaterial({ color: 0x39424e, roughness: 0.8 })
     const ants = new THREE.InstancedMesh(antGeom, antMat, Math.max(antennaSpots.length, 1))
@@ -3162,11 +3214,15 @@ export class GameEngine {
           pos.set(p.x, -cm.minY * scl.y, p.z)
           m4.compose(pos, quat, scl)
           inst.setMatrixAt(idx, m4)
-          // bright tint keeps the baked facade color vivid; the mood only
-          // shifts it slightly (cool at night, warm at dusk) instead of
-          // painting over the material
-          const t = 0.78 + 0.22 * p.tint
-          col.setRGB(t * (0.82 + 0.18 * zone.mood[0]), t * (0.82 + 0.18 * zone.mood[1]), t * (0.82 + 0.18 * zone.mood[2]))
+          // Per-building architectural contrast & subtle warm/cool facade shift
+          // so distant zone blocks separate crisply instead of reading flat
+          const t = 0.64 + 0.42 * p.tint
+          const shift = Math.sin(p.x * 0.37 + p.z * 0.53) * 0.07
+          col.setRGB(
+            Math.min(1.12, t * (0.82 + 0.18 * zone.mood[0] + shift)),
+            Math.min(1.12, t * (0.82 + 0.18 * zone.mood[1])),
+            Math.min(1.12, t * (0.82 + 0.18 * zone.mood[2] - shift)),
+          )
           inst.setColorAt(idx, col)
         })
         inst.instanceMatrix.needsUpdate = true
@@ -7248,6 +7304,8 @@ export class GameEngine {
     }
     const sk = this.scene.userData.skylineMat as THREE.MeshStandardMaterial | undefined
     if (sk) sk.emissiveIntensity = m.skyEm
+    const skCrown = this.scene.userData.skylineCrownMat as THREE.MeshBasicMaterial | undefined
+    if (skCrown) skCrown.opacity = 0.72 * Math.min(1, m.headSpot / 250)
     this.headSpot.intensity = m.headSpot
     const winMat = this.scene.userData.winMat as THREE.MeshBasicMaterial | undefined
     if (winMat) winMat.color.setHex(m.winColor)
