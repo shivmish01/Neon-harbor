@@ -8681,6 +8681,18 @@ export class GameEngine {
   private footGrounded = true
   private jumpHeld = false
   private footHinted = false
+  // Procedural animation polish state (applied to inner hero obj only — never touches collision wrap)
+  private footHeroObj: THREE.Object3D | null = null
+  private footBaseY = 0
+  private footBaseScale = 1
+  private footWRun = 0
+  private footWWalk = 0
+  private footWIdle = 1
+  private footWJump = 0
+  private footLean = 0
+  private footBank = 0
+  private footSquash = 0
+  private footIdlePhase = 0
 
   /** Build the on-foot player character: a realistic adult hero (Quaternius
       'Man' rig — proper grown-up proportions) when his pack loaded, the
@@ -8701,6 +8713,9 @@ export class GameEngine {
     const s = h > 0.01 ? 1.78 / h : 1
     obj.scale.setScalar(s)
     obj.position.y = -m0.minY * s
+    this.footHeroObj = obj
+    this.footBaseScale = s
+    this.footBaseY = obj.position.y
     // Night-street look: crowd-rig fallback gets a hoodie tint; the rogue keeps
     // his authored palette; the realistic 'Man' shares his model with the
     // street crowd, so he gets his own night fit — charcoal jacket, slate
@@ -9252,6 +9267,7 @@ export class GameEngine {
     if (jumpNow && !this.jumpHeld && this.footGrounded) {
       this.footVy = 7.4
       this.footGrounded = false
+      this.footSquash = 0.13 // crisp launch stretch
       if (this.footJump) this.footJump.reset().setEffectiveWeight(1).play()
       this.synth.jump()
     }
@@ -9260,20 +9276,24 @@ export class GameEngine {
       this.footVy -= 22 * dt
       mesh.position.y += this.footVy * dt
       if (mesh.position.y <= 0) {
+        const impact = Math.min(1, Math.abs(this.footVy) / 11)
+        this.footSquash = -0.16 * impact // knee-bend landing compression
         mesh.position.y = 0
         this.footVy = 0
         this.footGrounded = true
-        this.footJump?.setEffectiveWeight(0)
       }
     }
-    // Face the way we walk
+    // Face the way we walk (and track turn rate for banking roll)
     const sp = this.footVel.length()
+    let yawRate = 0
     if (sp > 0.4) {
       const targetYaw = Math.atan2(this.footVel.x, this.footVel.z)
       let d = targetYaw - mesh.rotation.y
       while (d > Math.PI) d -= Math.PI * 2
       while (d < -Math.PI) d += Math.PI * 2
-      mesh.rotation.y += d * Math.min(dt * 10, 1)
+      const step = d * Math.min(dt * 10, 1)
+      mesh.rotation.y += step
+      yawRate = dt > 1e-4 ? step / dt : 0
     }
     // Buildings: same circle-vs-AABB push as the car, pedestrian radius
     const R = 0.45
@@ -9326,26 +9346,50 @@ export class GameEngine {
     }
     if (this.footMixer) {
       this.tickMixer(this.footMixer, mesh, mesh.position.x, mesh.position.z, dt)
-      const wRun = Math.max(0, Math.min((sp - 3.2) / 2.2, 1))
-      const wWalk = Math.min(sp / 2.2, 1) * (1 - wRun)
-      const wTop = Math.max(wWalk, wRun)
-      this.footIdle?.setEffectiveWeight(1 - wTop)
-      this.footWalk?.setEffectiveWeight(wWalk)
-      this.footMove?.setEffectiveWeight(wRun)
-      if (this.footWalk) this.footWalk.timeScale = 0.7 + sp * 0.18
-      if (this.footMove) this.footMove.timeScale = sprint ? 1.25 : 0.95 + sp * 0.05
-      if (this.footPunch?.isRunning()) {
-        // punch overlays the gait — damp the legs a touch so the arm reads
-        this.footMove?.setEffectiveWeight(wRun * 0.35)
-        this.footWalk?.setEffectiveWeight(wWalk * 0.35)
-        this.footIdle?.setEffectiveWeight((1 - wTop) * 0.35)
-      }
-      // Airborne: the jump clip owns the pose, gait fades under it
-      if (!this.footGrounded && this.footJump) {
-        this.footMove?.setEffectiveWeight(wRun * 0.2)
-        this.footWalk?.setEffectiveWeight(wWalk * 0.2)
-        this.footIdle?.setEffectiveWeight((1 - wTop) * 0.2)
-      }
+      // Smoothly damped three-way gait blend (idle <-> walk <-> sprint) + jump fade
+      const blendAlpha = 1 - Math.exp(-12 * dt)
+      const targetRun = Math.max(0, Math.min((sp - 3.0) / 2.4, 1))
+      const targetWalk = Math.min(sp / 2.2, 1) * (1 - targetRun)
+      const targetIdle = Math.max(0, 1 - Math.max(targetWalk, targetRun))
+      const targetJump = this.footGrounded ? 0 : 1
+      this.footWRun += (targetRun - this.footWRun) * blendAlpha
+      this.footWWalk += (targetWalk - this.footWWalk) * blendAlpha
+      this.footWIdle += (targetIdle - this.footWIdle) * blendAlpha
+      this.footWJump += (targetJump - this.footWJump) * (1 - Math.exp(-16 * dt))
+      // Punch & airborne overlays damp the base gait smoothly
+      const punchDamp = this.footPunch?.isRunning() ? 0.35 : 1
+      const airDamp = this.footJump ? (1 - 0.8 * this.footWJump) : 1
+      const gaitScale = punchDamp * airDamp
+      this.footIdle?.setEffectiveWeight(this.footWIdle * gaitScale)
+      this.footWalk?.setEffectiveWeight(this.footWWalk * gaitScale)
+      this.footMove?.setEffectiveWeight(this.footWRun * gaitScale)
+      if (this.footJump) this.footJump.setEffectiveWeight(this.footWJump)
+      // Speed-matched stride cadence to eliminate foot sliding
+      if (this.footWalk) this.footWalk.timeScale = Math.max(0.65, Math.min(1.55, 0.52 + sp * 0.24))
+      if (this.footMove) this.footMove.timeScale = Math.max(0.85, Math.min(1.55, (sprint ? 0.94 : 0.84) + sp * 0.068))
+    }
+    // Procedural silhouette polish on inner hero object (preserves wrap pos/yaw & collision)
+    if (this.footHeroObj) {
+      const poseAlpha = 1 - Math.exp(-11 * dt)
+      const targetLean = !this.footGrounded
+        ? THREE.MathUtils.clamp(-this.footVy * 0.018, -0.12, 0.16)
+        : sp > 0.5
+          ? Math.min(0.16, (sp / 8.4) * (sprint ? 0.16 : 0.095))
+          : 0
+      const targetBank = this.footGrounded
+        ? THREE.MathUtils.clamp(-yawRate * 0.042 * Math.min(1, sp / 4.5), -0.16, 0.16)
+        : 0
+      this.footLean += (targetLean - this.footLean) * poseAlpha
+      this.footBank += (targetBank - this.footBank) * poseAlpha
+      this.footSquash *= Math.exp(-14 * dt)
+      this.footIdlePhase += dt
+      const idleBreath = this.footGrounded && sp < 0.35 ? Math.sin(this.footIdlePhase * 2.1) * 0.012 : 0
+      const yScale = Math.max(0.82, Math.min(1.18, 1 + this.footSquash + idleBreath))
+      const xzScale = Math.max(0.88, Math.min(1.14, 1 - this.footSquash * 0.45))
+      this.footHeroObj.rotation.x = this.footLean
+      this.footHeroObj.rotation.z = this.footBank
+      this.footHeroObj.scale.set(this.footBaseScale * xzScale, this.footBaseScale * yScale, this.footBaseScale * xzScale)
+      this.footHeroObj.position.y = this.footBaseY * yScale
     }
     // Keep the world-facing state (minimap dot, GPS, traffic courtesy) on the walker
     this.pos.set(mesh.position.x, 0, mesh.position.z)
