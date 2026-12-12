@@ -64,7 +64,7 @@ export default function App() {
   const [startDistrict, setStartDistrict] = useState('downtown')
   const [tutorialHidden, setTutorialHidden] = useState(false)
   // Night Shift card: expanded on desktop, collapsed one-liner on touch
-  const [shiftOpen, setShiftOpen] = useState(() => !window.matchMedia?.('(pointer: coarse)').matches)
+  const [shiftOpen, setShiftOpen] = useState(false)
   // First-run tap-through onboarding overlay (separate localStorage flag —
   // never touches the save format). Shown once before the FIRST NIGHT steps.
   const [onboardStep, setOnboardStep] = useState<number | null>(null)
@@ -1308,7 +1308,7 @@ export default function App() {
           <div className={`nh-menu-stats ${isTouch ? 'mt-6 text-xs flex flex-wrap justify-center gap-x-4 gap-y-1 px-3' : 'mt-10 text-sm flex gap-8'} text-slate-300`}>
             <span>Cash <b className="text-emerald-400">${save.cash}</b></span>
             <span>Level <b className="text-cyan-400">{save.level}</b></span>
-            <span>Shards <b className="text-cyan-400">{save.shards.length}/24</b></span>
+            <span>Shards <b className="text-cyan-400">{Math.min(save.shards.length, 24)}/24</b></span>
             <span>Deliveries <b className="text-cyan-400">{save.stats.deliveries}</b></span>
             <span>Races <b className="text-cyan-400">{save.stats.races}</b></span>
             <span>Cred <b className="text-amber-300">{save.stats.cred.toLocaleString()}</b></span>
@@ -1358,7 +1358,7 @@ export default function App() {
             {isTouch ? (
               <div className="hud-panel text-[11px] text-slate-300 px-2.5 py-1.5">
                 LVL <b className="text-cyan-300">{hud.level}</b>
-                <span className="mx-1 text-slate-600">|</span>◆ <b className="text-cyan-300">{hud.shards}/{hud.totalShards}</b>
+                <span className="mx-1 text-slate-600">|</span>◆ <b className="text-cyan-300">{Math.min(hud.shards, hud.totalShards)}/{hud.totalShards}</b>
               </div>
             ) : (
               <div className="hud-panel">
@@ -1507,6 +1507,7 @@ export default function App() {
                 <div className="text-[9px] text-slate-400 leading-tight">
                   {hud.zone.kmToNext.toFixed(1)} km → {WORLD_ZONES[(hud.zone.index + 1) % WORLD_ZONES.length].name.toUpperCase()}
                   {hud.worldKm >= 1 && <span className="text-slate-500"> · {hud.worldKm.toFixed(1)} km total</span>}
+                  <span className="text-cyan-300 font-bold"> · ◆ {Math.min(hud.shards, hud.totalShards)}/{hud.totalShards}</span>
                 </div>
               </div>
             )}
@@ -1678,9 +1679,9 @@ export default function App() {
                 ))}
               </div>
             )}
-            {/* PATROL stars — on touch only shown once you actually have heat
-                (saves column space for the guide on a fresh save) */}
-            {(!isTouch || hud.heatStars > 0) && (
+            {/* PATROL stars — BayDay rule: wanted level only exists when you're
+                wanted. Zero heat = no panel at all, on every platform. */}
+            {hud.heatStars > 0 && (
             <div className={`hud-panel flex flex-col items-end gap-1 ${isTouch ? 'px-2 py-1' : ''} ${hud.heatStars > 0 ? 'border-red-500/70 shadow-[0_0_18px_rgba(255,50,80,0.4)]' : ''}`}>
               <div className="flex gap-1 items-center">
                 <span className={`text-slate-400 mr-1 tracking-widest ${isTouch ? 'text-[10px]' : 'text-xs'}`}>PATROL</span>
@@ -1709,11 +1710,8 @@ export default function App() {
               )}
             </div>
             )}
-            {!isTouch && (
-              <div className="hud-panel text-xs text-slate-400">
-                Shards <span className="text-cyan-300 font-bold">{hud.shards}/{hud.totalShards}</span>
-              </div>
-            )}
+            {/* Shards live inside the zone pill now — one less panel in the
+                notification column (BayDay-minimal right side) */}
           </div>
 
           {/* touch toasts — slim left-edge chips under the cash/level chips

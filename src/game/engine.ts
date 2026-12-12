@@ -8231,7 +8231,9 @@ export class GameEngine {
       if (sh.mesh.position.distanceToSquared(this.pos) < 12.5) {
         sh.taken = true
         sh.mesh.visible = false
-        save.shards.push(sh.id)
+        // Dedupe: shard meshes rebuild on zone re-entry and a rebuilt shard
+        // used to bank the same id twice (HUD showed 26/24)
+        if (!save.shards.includes(sh.id)) save.shards.push(sh.id)
         this.addChain(45, 'Data shard secured')
         this.bumpGoal('shards3')
         this.grantXp(30)
