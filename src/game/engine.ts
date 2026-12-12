@@ -5313,34 +5313,74 @@ export class GameEngine {
     const stars = new THREE.Points(geom, new THREE.PointsMaterial({ color: 0xcfe0ff, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.8 }))
     this.scene.add(stars)
 
-    // Horizon city-glow — warm band hugging the skyline all around the map so
-    // the world never ends in a flat dark void (the distant-city-alive cue).
+    // Horizon city-glow — Synth-Noir twilight band hugging the skyline so the
+    // world never ends in a flat dark void (scaled by darkness in applyMix).
     const hc = document.createElement('canvas')
     hc.width = 4
     hc.height = 128
     const hctx = hc.getContext('2d')!
     const grad = hctx.createLinearGradient(0, 128, 0, 0)
-    grad.addColorStop(0, 'rgba(255,150,85,0.5)')
-    grad.addColorStop(0.3, 'rgba(170,95,130,0.22)')
-    grad.addColorStop(0.75, 'rgba(20,25,50,0)')
+    grad.addColorStop(0, 'rgba(255,110,98,0.54)')
+    grad.addColorStop(0.28, 'rgba(196,68,148,0.3)')
+    grad.addColorStop(0.58, 'rgba(84,48,138,0.12)')
+    grad.addColorStop(0.86, 'rgba(18,20,48,0)')
     hctx.fillStyle = grad
     hctx.fillRect(0, 0, 4, 128)
-    const horizon = new THREE.Mesh(
-      new THREE.CylinderGeometry(760, 760, 190, 48, 1, true),
-      new THREE.MeshBasicMaterial({
-        map: new THREE.CanvasTexture(hc), transparent: true, side: THREE.BackSide,
-        fog: false, depthWrite: false, blending: THREE.AdditiveBlending,
-      }),
-    )
-    horizon.position.y = 42
+    const horizonMat = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(hc), transparent: true, opacity: 1, side: THREE.BackSide,
+      fog: false, depthWrite: false, blending: THREE.AdditiveBlending,
+    })
+    const horizon = new THREE.Mesh(new THREE.CylinderGeometry(760, 760, 210, 48, 1, true), horizonMat)
+    horizon.position.y = 48
     this.scene.add(horizon)
+
+    // Synth-Noir banded twilight horizon sun + soft bloom (fades out cleanly in day theme)
+    const sc = document.createElement('canvas')
+    sc.width = 256
+    sc.height = 256
+    const sctx = sc.getContext('2d')!
+    const sg = sctx.createLinearGradient(0, 12, 0, 244)
+    sg.addColorStop(0, '#ffe082')
+    sg.addColorStop(0.35, '#ff785a')
+    sg.addColorStop(0.7, '#ff2d95')
+    sg.addColorStop(1, '#9d248a')
+    sctx.save()
+    sctx.beginPath()
+    sctx.arc(128, 128, 118, 0, Math.PI * 2)
+    sctx.clip()
+    sctx.fillStyle = sg
+    sctx.fillRect(0, 0, 256, 256)
+    // Classic outrun horizontal scanline cutouts across the lower hemisphere
+    sctx.globalCompositeOperation = 'destination-out'
+    const bands = [
+      [148, 4], [164, 6], [182, 8], [202, 11], [224, 14],
+    ]
+    for (const [by, bh] of bands) sctx.fillRect(0, by, 256, bh)
+    sctx.restore()
+    const sunTex = new THREE.CanvasTexture(sc)
+    sunTex.colorSpace = THREE.SRGBColorSpace
+    const outrunSunMat = new THREE.MeshBasicMaterial({
+      map: sunTex, transparent: true, opacity: 0.72, fog: false, depthWrite: false,
+    })
+    const outrunSun = new THREE.Mesh(new THREE.PlaneGeometry(165, 165), outrunSunMat)
+    outrunSun.position.set(170, 76, -695)
+    outrunSun.lookAt(0, 40, 0)
+    const outrunHaloMat = new THREE.MeshBasicMaterial({
+      map: makeGlowTexture(), color: 0xff4d9e, transparent: true, opacity: 0.34,
+      blending: THREE.AdditiveBlending, fog: false, depthWrite: false,
+    })
+    const outrunHalo = new THREE.Mesh(new THREE.PlaneGeometry(420, 290), outrunHaloMat)
+    outrunHalo.position.set(170, 72, -700)
+    outrunHalo.lookAt(0, 40, 0)
+    this.scene.add(outrunHalo, outrunSun)
+    this.scene.userData.synthSky = { horizonMat, outrunSunMat, outrunHaloMat, outrunSun, outrunHalo }
   }
 
   private genPuddles(): void {
     // Fake neon reflections: soft additive pools on the asphalt
     const rand = seededRand(66)
     const tex = makeGlowTexture()
-    const colors = [0x22d3ee, 0xff2d95, 0x8fb4ff]
+    const colors = [0x22d3ee, 0xff2d95, 0xc084fc, 0x8fb4ff]
     for (let i = 0; i < 46; i++) {
       const s = 3 + rand() * 7
       const mat = new THREE.MeshBasicMaterial({
@@ -5478,18 +5518,42 @@ export class GameEngine {
     c.height = 512
     const g = c.getContext('2d')
     if (!g) return new THREE.Color(t.sky)
-    const tops: Record<string, string> = {
-      day: '#3f8ef0',
-      golden: '#c96a2e',
-      sakura: '#4a2b52',
-      midnight: '#060a16',
-      acid: '#0a1410',
-    }
-    const grad = g.createLinearGradient(0, 0, 0, 512)
-    grad.addColorStop(0, tops[t.id] ?? '#060a16')
     const skyHex = '#' + t.sky.toString(16).padStart(6, '0')
-    grad.addColorStop(0.55, skyHex)
-    grad.addColorStop(1, skyHex)
+    const grad = g.createLinearGradient(0, 0, 0, 512)
+    if (t.id === 'midnight') {
+      // Synth-Noir Twilight: deep indigo zenith -> velvet violet -> rose-coral horizon
+      grad.addColorStop(0, '#070a1d')
+      grad.addColorStop(0.24, '#13193b')
+      grad.addColorStop(0.4, '#2b1e4f')
+      grad.addColorStop(0.5, '#5e2960')
+      grad.addColorStop(0.57, '#a84166')
+      grad.addColorStop(0.65, '#252645')
+      grad.addColorStop(1, skyHex)
+    } else if (t.id === 'sakura') {
+      grad.addColorStop(0, '#160926')
+      grad.addColorStop(0.32, '#4a205c')
+      grad.addColorStop(0.54, '#cc558e')
+      grad.addColorStop(0.66, '#3b1844')
+      grad.addColorStop(1, skyHex)
+    } else if (t.id === 'golden') {
+      grad.addColorStop(0, '#1d1230')
+      grad.addColorStop(0.28, '#732e4a')
+      grad.addColorStop(0.48, '#de6c3a')
+      grad.addColorStop(0.58, '#ffb866')
+      grad.addColorStop(0.7, '#4a2214')
+      grad.addColorStop(1, skyHex)
+    } else if (t.id === 'acid') {
+      grad.addColorStop(0, '#040d0a')
+      grad.addColorStop(0.35, '#0b2b20')
+      grad.addColorStop(0.55, '#1c6348')
+      grad.addColorStop(1, skyHex)
+    } else {
+      // Clean sunlit sky for Harbor Day
+      grad.addColorStop(0, '#3f8ef0')
+      grad.addColorStop(0.48, skyHex)
+      grad.addColorStop(0.58, '#c7e3fa')
+      grad.addColorStop(1, skyHex)
+    }
     g.fillStyle = grad
     g.fillRect(0, 0, 64, 512)
     const tex = new THREE.CanvasTexture(c)
@@ -7195,6 +7259,22 @@ export class GameEngine {
     if (this.laneMat) this.laneMat.color.setHex(m.lane)
     if (this.walkMat) this.walkMat.color.setHex(m.walk)
     this.assets.cityMaterial.color.setHex(m.cityTint)
+    // Scale Synth-Noir horizon glow & banded twilight sun cleanly with darkness so day stays sunlit
+    const synthSky = this.scene.userData.synthSky as {
+      horizonMat: THREE.MeshBasicMaterial
+      outrunSunMat: THREE.MeshBasicMaterial
+      outrunHaloMat: THREE.MeshBasicMaterial
+      outrunSun: THREE.Mesh
+      outrunHalo: THREE.Mesh
+    } | undefined
+    if (synthSky) {
+      const nightK = Math.min(1, m.headSpot / 250)
+      synthSky.horizonMat.opacity = nightK
+      synthSky.outrunSunMat.opacity = 0.72 * nightK
+      synthSky.outrunHaloMat.opacity = 0.34 * nightK
+      synthSky.outrunSun.visible = nightK > 0.02
+      synthSky.outrunHalo.visible = nightK > 0.02
+    }
   }
 
   /** Repaint the sky gradient for an in-between theme mix. */
@@ -7209,9 +7289,18 @@ export class GameEngine {
     const g = this.themeSkyCanvas.getContext('2d')
     if (!g || !this.themeSkyTex) return
     const hex = (v: number) => '#' + v.toString(16).padStart(6, '0')
+    const nightK = Math.min(1, m.headSpot / 250)
     const grad = g.createLinearGradient(0, 0, 0, 512)
     grad.addColorStop(0, hex(m.skyTop))
-    grad.addColorStop(0.55, hex(m.sky))
+    if (nightK > 0.05) {
+      const mid = this._ca.setHex(m.sky).lerp(this._cb.setHex(0x5e2960), 0.55 * nightK).getHex()
+      const band = this._ca.setHex(m.sky).lerp(this._cb.setHex(0xa84166), 0.6 * nightK).getHex()
+      grad.addColorStop(0.45, hex(mid))
+      grad.addColorStop(0.56, hex(band))
+      grad.addColorStop(0.66, hex(m.sky))
+    } else {
+      grad.addColorStop(0.55, hex(m.sky))
+    }
     grad.addColorStop(1, hex(m.sky))
     g.fillStyle = grad
     g.fillRect(0, 0, 64, 512)
