@@ -6648,6 +6648,7 @@ export class GameEngine {
     const s = len > 0.01 ? 4.4 / len : 1
     cm.scale.setScalar(s)
     cm.position.y = -bb.min.y * s
+    this.carModelBaseY = cm.position.y
     this.car.add(cm)
     cm.traverse((o) => {
       const m = o as THREE.Mesh
@@ -6667,6 +6668,15 @@ export class GameEngine {
     this.baseBodyColor.setHex(body)
     this.applyDamageLook()
   }
+
+  // Procedural visual suspension state (inner carModel only — never touches car pos/heading/collision)
+  private carModelBaseY = 0
+  private carSuspPitch = 0
+  private carSuspRoll = 0
+  private carSuspDip = 0
+  private carPrevFwdSpeed = 0
+  private carPrevHeading = 0
+  private carWasGrounded = true
 
   // =============== DRIVER IN THE CAR ===============
   // BayDay shows the driver seated through the glass — an empty cabin reads
@@ -8432,6 +8442,32 @@ export class GameEngine {
     // Apply to meshes
     this.car.position.copy(this.pos)
     this.car.rotation.y = this.heading
+    // Dynamic visual suspension on inner carModel (squat, brake dive, corner roll, landing dip)
+    if (this.carModel && dt > 1e-4) {
+      const fwdSp = this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading)
+      const longAccel = THREE.MathUtils.clamp((fwdSp - this.carPrevFwdSpeed) / dt, -26, 26)
+      let dH = this.heading - this.carPrevHeading
+      while (dH > Math.PI) dH -= Math.PI * 2
+      while (dH < -Math.PI) dH += Math.PI * 2
+      const yawRate = THREE.MathUtils.clamp(dH / dt, -4.5, 4.5)
+      if (this.grounded && !this.carWasGrounded) this.carSuspDip = -0.14
+      const targetPitch = !this.grounded
+        ? THREE.MathUtils.clamp(-this.vy * 0.015, -0.14, 0.14)
+        : THREE.MathUtils.clamp(-longAccel * 0.0024 - (this.boosting ? 0.022 : 0), -0.065, 0.075)
+      const targetRoll = this.grounded
+        ? THREE.MathUtils.clamp(yawRate * Math.min(Math.abs(fwdSp) / 14, 1.2) * 0.045, -0.095, 0.095)
+        : 0
+      const suspAlpha = 1 - Math.exp(-10 * dt)
+      this.carSuspPitch += (targetPitch - this.carSuspPitch) * suspAlpha
+      this.carSuspRoll += (targetRoll - this.carSuspRoll) * suspAlpha
+      this.carSuspDip *= Math.exp(-12 * dt)
+      this.carModel.rotation.x = this.carSuspPitch
+      this.carModel.rotation.z = this.carSuspRoll
+      this.carModel.position.y = this.carModelBaseY + this.carSuspDip
+      this.carPrevFwdSpeed = fwdSp
+      this.carPrevHeading = this.heading
+      this.carWasGrounded = this.grounded
+    }
     const spin = s * dt / 0.38
     for (const w of this.wheels) w.rotation.x += spin
     this.shake = Math.max(0, this.shake - dt * 1.8)
