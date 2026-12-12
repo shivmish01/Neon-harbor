@@ -2764,6 +2764,33 @@ export class GameEngine {
     })
     ants.instanceMatrix.needsUpdate = true
     this.scene.add(ants)
+    // Pulsing rooftop aviation beacons atop skyline spires (2 async layers, day-gated)
+    if (antennaSpots.length > 0) {
+      const bTex = makeGlowTexture()
+      for (let gIdx = 0; gIdx < 2; gIdx++) {
+        const pts: number[] = []
+        antennaSpots.forEach((a, i) => {
+          if (i % 2 === gIdx) pts.push(a.x, a.y + a.h + 0.9, a.z)
+        })
+        if (pts.length === 0) continue
+        const bGeom = new THREE.BufferGeometry()
+        bGeom.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
+        const bMat = new THREE.PointsMaterial({
+          map: bTex,
+          color: gIdx === 0 ? 0xff3366 : 0xff5ca8,
+          size: 16,
+          sizeAttenuation: true,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        })
+        const bPts = new THREE.Points(bGeom, bMat)
+        this.scene.add(bPts)
+        this.skylineBeacons.push({ pts: bPts, mat: bMat, phase: gIdx * Math.PI })
+      }
+    }
 
     // Tower cranes on the tallest towers — construction across the bay
     const craneMat = new THREE.MeshStandardMaterial({ color: 0xe07b3f, roughness: 0.6, emissive: 0x7a2f08, emissiveIntensity: 0.35 })
@@ -5433,6 +5460,7 @@ export class GameEngine {
   }
 
   private puddles: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; baseOp: number; phase: number }[] = []
+  private skylineBeacons: { pts: THREE.Points; mat: THREE.PointsMaterial; phase: number }[] = []
   private puddleNightK = 1
 
   private genPuddles(): void {
@@ -5469,12 +5497,15 @@ export class GameEngine {
   }
 
   private updateSynthAtmosphere(): void {
-    if (this.puddleNightK > 0.02 && this.puddles.length > 0) {
-      const t = this.time
-      for (const pd of this.puddles) {
-        const shimmer = 0.84 + 0.16 * Math.sin(t * 1.9 + pd.phase)
-        pd.mat.opacity = pd.baseOp * this.puddleNightK * shimmer
-      }
+    if (this.puddleNightK <= 0.02) return
+    const t = this.time
+    for (const pd of this.puddles) {
+      const shimmer = 0.84 + 0.16 * Math.sin(t * 1.9 + pd.phase)
+      pd.mat.opacity = pd.baseOp * this.puddleNightK * shimmer
+    }
+    for (const b of this.skylineBeacons) {
+      const blink = 0.22 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(t * 2.2 + b.phase), 3)
+      b.mat.opacity = 0.92 * this.puddleNightK * blink
     }
   }
 
@@ -7363,10 +7394,14 @@ export class GameEngine {
       synthSky.outrunHalo.visible = nightK > 0.02
     }
     this.puddleNightK = nightK
-    const showPuddles = nightK > 0.02
+    const showNightFX = nightK > 0.02
     for (const pd of this.puddles) {
-      pd.mesh.visible = showPuddles
-      if (!showPuddles) pd.mat.opacity = 0
+      pd.mesh.visible = showNightFX
+      if (!showNightFX) pd.mat.opacity = 0
+    }
+    for (const b of this.skylineBeacons) {
+      b.pts.visible = showNightFX
+      if (!showNightFX) b.mat.opacity = 0
     }
   }
 
