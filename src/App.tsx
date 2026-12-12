@@ -3737,7 +3737,9 @@ function SwipeSteerZone({ engine, enabled, rotated }: { engine: GameEngine | nul
   )
 }
 
-function Joystick({ engine, rotated }: { engine: GameEngine | null; rotated: boolean }) {  const R = 44
+function Joystick({ engine, rotated }: { engine: GameEngine | null; rotated: boolean }) {
+  const R = 44
+  const DEADZONE = 0.1
   const [knob, setKnob] = useState({ x: 0, y: 0, active: false })
   const apply = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -3750,7 +3752,17 @@ function Joystick({ engine, rotated }: { engine: GameEngine | null; rotated: boo
       dy = (dy / len) * R
     }
     setKnob({ x: dx, y: dy, active: true })
-    engine?.touchAnalog(dx / R, -dy / R)
+    // Radial deadzone + smooth progressive curve (preserves exact left/right polarity)
+    const norm = Math.min(1, len / R)
+    if (norm <= DEADZONE) {
+      engine?.touchAnalog(0, 0)
+      return
+    }
+    const remapped = (norm - DEADZONE) / (1 - DEADZONE)
+    const curved = 0.55 * remapped + 0.45 * remapped * remapped
+    const nx = len > 1e-4 ? (dx / len) * curved : 0
+    const ny = len > 1e-4 ? (-dy / len) * curved : 0
+    engine?.touchAnalog(nx, ny)
   }
   const release = (e: React.PointerEvent<HTMLDivElement>) => {
     try {
@@ -3782,7 +3794,11 @@ function Joystick({ engine, rotated }: { engine: GameEngine | null; rotated: boo
     >
       <div
         className="joy-knob"
-        style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
+        style={{
+          transform: `translate(${knob.x}px, ${knob.y}px)${knob.active ? ' scale(1.06)' : ''}`,
+          transition: knob.active ? 'none' : 'transform 90ms cubic-bezier(0.22, 1, 0.36, 1)',
+          boxShadow: knob.active ? '0 0 14px rgba(34, 211, 238, 0.55)' : undefined,
+        }}
       />
       {/* gamepad-style direction chevrons around the rim */}
       <svg className="joy-chev joy-chev-n" viewBox="0 0 10 6" aria-hidden="true"><path d="M5 0l5 6H0z" fill="currentColor" /></svg>
