@@ -5432,30 +5432,49 @@ export class GameEngine {
     this.scene.userData.synthSky = { horizonMat, outrunSunMat, outrunHaloMat, outrunSun, outrunHalo }
   }
 
+  private puddles: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; baseOp: number; phase: number }[] = []
+  private puddleNightK = 1
+
   private genPuddles(): void {
-    // Fake neon reflections: soft additive pools on the asphalt
+    // Synth-Noir wet-asphalt neon reflections: elongated avenue streaks + pools
+    // Day-gated via puddleNightK in applyMix so sunlit roads stay completely clean.
     const rand = seededRand(66)
     const tex = makeGlowTexture()
-    const colors = [0x22d3ee, 0xff2d95, 0xc084fc, 0x8fb4ff]
-    for (let i = 0; i < 46; i++) {
-      const s = 3 + rand() * 7
+    const colors = [0x22d3ee, 0xff2d95, 0xc084fc, 0xffba66, 0x8fb4ff]
+    for (let i = 0; i < 64; i++) {
+      const isStreak = i < 36
+      const w = isStreak ? 1.8 + rand() * 2.4 : 3.2 + rand() * 6.5
+      const l = isStreak ? 7.5 + rand() * 11 : w * (0.55 + rand() * 0.45)
+      const baseOp = isStreak ? 0.11 + rand() * 0.09 : 0.09 + rand() * 0.07
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         color: colors[Math.floor(rand() * colors.length)],
         transparent: true,
-        opacity: 0.10 + rand() * 0.08,
+        opacity: baseOp,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(s, s * (0.5 + rand() * 0.5)), mat)
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, l), mat)
       const k = Math.floor(rand() * (N + 1))
       const onX = rand() > 0.5
       const c = -HALF + ROAD / 2 + k * CELL
       const along = (rand() * 2 - 1) * (HALF - 10)
-      p.position.set(onX ? along : c + (rand() - 0.5) * 6, 0.015, onX ? c + (rand() - 0.5) * 6 : along)
+      p.position.set(onX ? along : c + (rand() - 0.5) * 6.2, 0.016, onX ? c + (rand() - 0.5) * 6.2 : along)
       p.rotation.x = -Math.PI / 2
-      p.rotation.z = rand() * Math.PI
+      // Align rain streaks along the avenue; keep pools organic
+      p.rotation.z = isStreak ? (onX ? Math.PI / 2 : 0) + (rand() - 0.5) * 0.12 : rand() * Math.PI
       this.scene.add(p)
+      this.puddles.push({ mesh: p, mat, baseOp, phase: rand() * Math.PI * 2 })
+    }
+  }
+
+  private updateSynthAtmosphere(): void {
+    if (this.puddleNightK > 0.02 && this.puddles.length > 0) {
+      const t = this.time
+      for (const pd of this.puddles) {
+        const shimmer = 0.84 + 0.16 * Math.sin(t * 1.9 + pd.phase)
+        pd.mat.opacity = pd.baseOp * this.puddleNightK * shimmer
+      }
     }
   }
 
@@ -7325,13 +7344,19 @@ export class GameEngine {
       outrunSun: THREE.Mesh
       outrunHalo: THREE.Mesh
     } | undefined
+    const nightK = Math.min(1, m.headSpot / 250)
     if (synthSky) {
-      const nightK = Math.min(1, m.headSpot / 250)
       synthSky.horizonMat.opacity = nightK
       synthSky.outrunSunMat.opacity = 0.72 * nightK
       synthSky.outrunHaloMat.opacity = 0.34 * nightK
       synthSky.outrunSun.visible = nightK > 0.02
       synthSky.outrunHalo.visible = nightK > 0.02
+    }
+    this.puddleNightK = nightK
+    const showPuddles = nightK > 0.02
+    for (const pd of this.puddles) {
+      pd.mesh.visible = showPuddles
+      if (!showPuddles) pd.mat.opacity = 0
     }
   }
 
@@ -7765,6 +7790,7 @@ export class GameEngine {
     this.updateHarborLife(dt)
     this.updateTrafficLights()
     this.updateTheme(dt)
+    this.updateSynthAtmosphere()
     this.updateIdlers(dt)
     this.updateBeachLife()
     this.updateCrates(dt)
