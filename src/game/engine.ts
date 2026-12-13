@@ -3458,14 +3458,20 @@ export class GameEngine {
         const kitName = pickKit(p.dist, h, srand)
         const kitPlaced = kitName ? tryKit(kitName, x, z, rot, bw, bd, h) : false
         if (kitPlaced) continue
+        const glassTints = [0xd8eeff, 0xc4f2ee, 0xe4e8ff, 0xfff0df, 0xd8f3ff]
+        const decoTints = [0xfff2e2, 0xffded6, 0xd6f4ec, 0xe8eefc, 0xfaeccd, 0xf2e4f8]
+        const awningTints = [0xff6b8b, 0x00cfc8, 0xffbe3b, 0x38bdf8, 0xf97316]
+        const bTintGlass = glassTints[Math.floor(srand() * glassTints.length)]
+        const bTintDeco = decoTints[Math.floor(srand() * decoTints.length)]
+        const bAwning = awningTints[Math.floor(srand() * awningTints.length)]
         switch (p.dist) {
           case 'downtown': {
-            // glass curtain tower: setbacks + lit crown + floor bands + spire
-            glassP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            // glass curtain tower: varied coastal glass tint + setbacks + lit crown + spire
+            glassP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: bTintGlass })
             if (h > 30) {
-              glassP.push({ x, y: h + 2.2, z, sx: bw * 0.8, sy: 4.4, sz: bd * 0.8, r: rot })
+              glassP.push({ x, y: h + 2.2, z, sx: bw * 0.8, sy: 4.4, sz: bd * 0.8, r: rot, c: bTintGlass })
               trimP.push({ x, y: h + 4.55, z, sx: bw * 0.82, sy: 0.5, sz: bd * 0.82, r: rot, c: 0x9fd8ff })
-              glassP.push({ x, y: h + 7.1, z, sx: bw * 0.58, sy: 3.0, sz: bd * 0.58, r: rot })
+              glassP.push({ x, y: h + 7.1, z, sx: bw * 0.58, sy: 3.0, sz: bd * 0.58, r: rot, c: bTintGlass })
             }
             for (let row = 3.6; row < h - 1; row += 3.9) {
               bandP.push({ x, y: row, z, sx: bw * 1.012, sy: 0.55, sz: 0.12, r: rot, c: winCol })
@@ -3475,25 +3481,26 @@ export class GameEngine {
             break
           }
           case 'strip': {
-            // neon low-rise: masonry body + lit storefront + neon roofline
-            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            // Art-Deco coastal strip: pastel stucco body + lit storefront + colorful canopy awning
+            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: bTintDeco })
             sfP.push({ x: fx, y: 1.5, z: fz, sx: ddx !== 0 ? 0.25 : bw * 0.88, sy: 2.6, sz: ddz !== 0 ? 0.25 : bd * 0.88, r: 0, c: 0xfff2cf })
+            trimP.push({ x: fx + signX * 0.45, y: 2.95, z: fz + signZ * 0.45, sx: ddx !== 0 ? 1.15 : bw * 0.9, sy: 0.22, sz: ddz !== 0 ? 1.15 : bd * 0.9, r: 0, c: bAwning })
             neonP.push({ x, y: h + 0.35, z, sx: bw * 0.96, sy: 0.42, sz: bd * 0.96, r: rot, c: NEON[Math.floor(srand() * NEON.length)] })
-            trimP.push({ x, y: h + 0.05, z, sx: bw * 1.02, sy: 0.22, sz: bd * 1.02, r: rot, c: 0x2a2f38 })
+            trimP.push({ x, y: h + 0.05, z, sx: bw * 1.02, sy: 0.22, sz: bd * 1.02, r: rot, c: 0xe6e9ef })
             break
           }
           case 'port':
           case 'construction': {
-            // warehouse shed: plain tall volume, dark door face, parapet
-            darkP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            // warehouse shed: varied industrial cladding + dark door face + parapet
+            darkP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: srand() < 0.5 ? 0xdbe2ea : 0xc5ced9 })
             const dw = Math.min(bw, 10)
             sfP.push({ x: fx, y: 2.2, z: fz, sx: ddx !== 0 ? 0.3 : dw * 0.55, sy: 4.4, sz: ddz !== 0 ? 0.3 : dw * 0.55, r: 0, c: 0x141821 })
             trimP.push({ x, y: h + 0.14, z, sx: bw * 1.02, sy: 0.3, sz: bd * 1.02, r: rot, c: 0x3a4149 })
             break
           }
           case 'london': {
-            // brick terrace: mid cornice + hip roof + chimney stacks
-            brickP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            // brick terrace: varied warm brick tones + mid cornice + hip roof + chimneys
+            brickP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: srand() < 0.5 ? 0xffe6d4 : 0xeed8c8 })
             trimP.push({ x, y: h * 0.55, z, sx: bw + 0.3, sy: 0.26, sz: bd + 0.3, r: rot, c: 0xd9d2c2 })
             trimP.push({ x, y: h + 0.14, z, sx: bw + 0.4, sy: 0.3, sz: bd + 0.4, r: rot, c: 0xcfc8b8 })
             roofP.push({ x, y: h + 0.85, z, sx: bw * 0.74, sy: 2.0, sz: bd * 0.74, r: rot + Math.PI / 4 })
@@ -3502,8 +3509,9 @@ export class GameEngine {
             break
           }
           case 'beijing': {
-            // night-market block: warm eave band + lit window rows
-            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            // night-market block: warm eave band + lit window rows + vibrant awning
+            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: bTintDeco })
+            trimP.push({ x: fx + signX * 0.4, y: 2.8, z: fz + signZ * 0.4, sx: ddx !== 0 ? 1.0 : bw * 0.86, sy: 0.2, sz: ddz !== 0 ? 1.0 : bd * 0.86, r: 0, c: bAwning })
             neonP.push({ x, y: h + 0.3, z, sx: bw * 1.01, sy: 0.5, sz: bd * 1.01, r: rot, c: 0xefb63c })
             for (let row = 3.4; row < h - 1; row += 4.2) {
               bandP.push({ x, y: row, z, sx: bw * 1.012, sy: 0.7, sz: 0.12, r: rot, c: 0xffe3a8 })
@@ -3512,14 +3520,14 @@ export class GameEngine {
             break
           }
           default: {
-            // uptown residential: window bands + balcony slabs + parapet
-            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot })
+            // uptown residential: Miami pastel facade + crisp white balcony slabs + parapet
+            concP.push({ x, y: h / 2, z, sx: bw, sy: h, sz: bd, r: rot, c: bTintDeco })
             for (let row = 3; row < h - 1; row += 3.4) {
               bandP.push({ x, y: row, z, sx: bw * 1.012, sy: 0.8, sz: 0.12, r: rot, c: winCol })
               bandP.push({ x, y: row, z, sx: 0.12, sy: 0.8, sz: bd * 1.012, r: rot, c: winCol })
-              trimP.push({ x, y: row - 0.8, z, sx: bw * 1.03, sy: 0.16, sz: bd * 1.03, r: rot, c: 0x39404a })
+              trimP.push({ x, y: row - 0.8, z, sx: bw * 1.03, sy: 0.16, sz: bd * 1.03, r: rot, c: 0xdfe6ee })
             }
-            trimP.push({ x, y: h + 0.12, z, sx: bw * 1.02, sy: 0.26, sz: bd * 1.02, r: rot, c: 0x39404a })
+            trimP.push({ x, y: h + 0.12, z, sx: bw * 1.02, sy: 0.26, sz: bd * 1.02, r: rot, c: 0xe6ecf2 })
             break
           }
         }
@@ -3561,12 +3569,17 @@ export class GameEngine {
       putM(bandP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
       putM(neonP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
       putM(sfP, boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
-      // Flush the kit-cidade queue: one instanced body + lit-glass layer per model
+      // Flush the kit-cidade queue: per-building coastal facade tint so adjacent blocks feel distinct
+      const kitPalette = [0xffffff, 0xfff0e0, 0xffe2dc, 0xe0f6f3, 0xe6eeff, 0xfcf4d6, 0xf2e8ff, 0xf3ece1]
       for (const [name, mats] of kitQ) {
         const km = this.assets.kit[name]
         const body = new THREE.InstancedMesh(km.body, kitBodyMat, mats.length)
-        mats.forEach((mm, i) => body.setMatrixAt(i, mm))
+        mats.forEach((mm, i) => {
+          body.setMatrixAt(i, mm)
+          body.setColorAt(i, col.setHex(kitPalette[(i + name.length) % kitPalette.length]))
+        })
         body.instanceMatrix.needsUpdate = true
+        if (body.instanceColor) body.instanceColor.needsUpdate = true
         body.castShadow = true
         body.receiveShadow = true
         body.frustumCulled = false
