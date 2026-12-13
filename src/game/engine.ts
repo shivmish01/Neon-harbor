@@ -7035,15 +7035,15 @@ export class GameEngine {
   /** Swap the player car body for the skin's real 3D model (Kenney car kit). */
   private applyCarModel(): void {
     const skin = getSkin(this.hooks.getSave().skin)
-    // Vice steal: a jacked traffic car overrides the garage model + paint
+    // Vice steal: a jacked traffic car overrides the garage model + paint with high-detail 1.2MB models
     const modelByStyle: Record<string, string> = {
-      sedan: 'sedan',
-      hatch: 'hatchback-sports',
-      van: 'van',
+      sedan: 'bavaria',
+      hatch: 'rally',
+      van: 'trailmark',
       taxi: 'taxi',
-      sport: 'sedan-sports',
+      sport: 'muscle',
     }
-    const model = this.stolen ? (modelByStyle[this.stolen.style] ?? 'sedan') : (skin.model ?? 'autobahn')
+    const model = this.stolen ? (modelByStyle[this.stolen.style] ?? 'bavaria') : (skin.model ?? 'autobahn')
     const body = this.stolen?.color ?? skin.body
     if (this.carModel) {
       this.car.remove(this.carModel)
@@ -7584,16 +7584,15 @@ export class GameEngine {
       return this.makeDoubleDecker()
     }
     if (style === 'tuk') return this.makeTukTuk(color)
-    // Every style rotates through several real models — no two sedans alike:
-    // Kenney staples + the PBR showroom fleet + kit-cidade street vehicles.
+    // Prioritize the high-detail 1.2MB showroom fleet across street traffic (no boxy Kenney blocks)
     const modelsByStyle: Record<string, string[]> = {
-      sedan: ['sedan', 'kc-car', 'bavaria', 'sedan', 'limo', 'kc-car', 'autobahn'],
-      hatch: ['hatchback-sports', 'kc-ev', 'rally', 'kc-ev', 'lowrider'],
-      van: ['van', 'delivery', 'kc-truck', 'kc-truck'],
+      sedan: ['bavaria', 'autobahn', 'limo', 'bavaria', 'kc-car'],
+      hatch: ['rally', 'lowrider', 'kc-ev', 'rally'],
+      van: ['trailmark', 'hauler', 'kc-truck', 'trailmark'],
       taxi: ['taxi'],
-      sport: ['sedan-sports', 'muscle', 'race', 'voltdragon'],
+      sport: ['voltdragon', 'muscle', 'futureliner', 'autobahn'],
     }
-    const modelPool = modelsByStyle[style] ?? ['sedan']
+    const modelPool = modelsByStyle[style] ?? ['bavaria']
     const model = modelPool[variant % modelPool.length]
     // The taxi/police palettes are baked into their models — don't tint those.
     // kit-cidade trucks/buses keep their baked street colors too (reads as

@@ -549,27 +549,38 @@ export function nightPaint(m: THREE.Material, tintColor: THREE.Color | null): TH
   if (TRIM_RE.test(name)) {
     return new THREE.MeshStandardMaterial({ name, color: 0x12151c, metalness: 0.35, roughness: 0.52 })
   }
-  const c = (m as THREE.MeshStandardMaterial).clone()
+  const src = m as THREE.MeshStandardMaterial
+  const c = new THREE.MeshPhysicalMaterial({
+    name: src.name,
+    color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
+    map: src.map ?? null,
+    normalMap: src.normalMap ?? null,
+    roughnessMap: src.roughnessMap ?? null,
+    metalnessMap: src.metalnessMap ?? null,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.9,
+  })
   if (tintColor) {
     c.color.multiply(tintColor)
     if (c.map) {
       c.emissiveMap = grayscaleMap(c.map)
       c.emissive.copy(tintColor)
-      c.emissiveIntensity = 0.52
+      c.emissiveIntensity = 0.06
     } else {
       c.emissive.copy(tintColor)
-      c.emissiveIntensity = 0.36
+      c.emissiveIntensity = 0.05
     }
-    c.roughness = Math.min(c.roughness, 0.28)
-    c.metalness = Math.max(c.metalness, 0.55)
+    c.roughness = 0.22
+    c.metalness = 0.58
   } else {
-    // baked palettes (taxi/police): crisp automotive sheen
+    // baked palettes (taxi/police): crisp automotive clearcoat without flat self-glow
     const lum = 0.2126 * c.color.r + 0.7152 * c.color.g + 0.0722 * c.color.b
     if (lum > 0.06) {
       c.emissive.copy(c.color)
-      c.emissiveIntensity = 0.14
-      c.roughness = Math.min(c.roughness, 0.3)
-      c.metalness = Math.max(c.metalness, 0.5)
+      c.emissiveIntensity = 0.05
+      c.roughness = 0.24
+      c.metalness = 0.52
     }
   }
   return c
