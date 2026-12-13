@@ -8981,18 +8981,25 @@ export class GameEngine {
         if (/knife|crossbow|throwable/i.test(o.name)) o.visible = false
       })
     } else if (heroKind === 'hoodie') {
-      // The Hoodie guy's authored street fit already reads at night — keep his
-      // palette, just deepen the brights toward midnight-navy and add the
-      // faintest cyan trim glow so he stays OUR protagonist.
+      // Upgraded protagonist street fit: crisp dark obsidian-navy hoodie & trousers
+      // with subtle satin sheen and tailored contrast so he stands out from the crowd.
       obj.traverse((o) => {
         const m = o as THREE.Mesh
         if (!m.isMesh) return
         const mat = (m.material as THREE.MeshStandardMaterial).clone()
         if (mat.color) {
           const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b
-          if (lum > 0.45) mat.color.lerp(new THREE.Color(0x1c2438), 0.4)
-          mat.metalness = Math.min(0.2, (mat.metalness ?? 0) + 0.1)
-          mat.roughness = Math.max(0.6, mat.roughness ?? 1)
+          if (lum > 0.48) {
+            mat.color.lerp(new THREE.Color(0x1b2438), 0.52)
+            mat.roughness = 0.56
+            mat.metalness = 0.16
+          } else if (lum > 0.18) {
+            mat.color.lerp(new THREE.Color(0x141926), 0.35)
+            mat.roughness = 0.68
+            mat.metalness = 0.1
+          } else {
+            mat.roughness = 0.78
+          }
         }
         m.material = mat
       })
@@ -9003,33 +9010,61 @@ export class GameEngine {
         const mat = (m.material as THREE.MeshStandardMaterial).clone()
         if (mat.color) {
           const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b
-          // bright cloth (shirt) → deep charcoal street jacket with a faint
-          // cyan neon-trim emissive; dark parts → near-black leather. Strong
-          // lerp: under the key light a half-tint still read "white tee".
           if (lum > 0.35) {
-            mat.color.lerp(new THREE.Color(0x161d29), 0.84)
-            mat.emissive = new THREE.Color(0x0e3a45)
-            mat.emissiveIntensity = 0.5
+            mat.color.lerp(new THREE.Color(0x182030), 0.82)
+            mat.emissive = new THREE.Color(0x103646)
+            mat.emissiveIntensity = 0.32
           } else {
-            mat.color.lerp(new THREE.Color(0x0d1119), 0.55)
+            mat.color.lerp(new THREE.Color(0x0e121c), 0.5)
           }
-          // Night-polish: a hint of metalness picks up the street neons
-          mat.metalness = Math.min(0.25, (mat.metalness ?? 0) + 0.15)
-          mat.roughness = Math.max(0.55, mat.roughness ?? 1)
+          mat.metalness = Math.min(0.24, (mat.metalness ?? 0) + 0.14)
+          mat.roughness = Math.max(0.52, mat.roughness ?? 1)
         }
         m.material = mat
       })
     }
-    // BayDay has daylight; our night needs a little help on the hero
-    const footKey = new THREE.PointLight(0xbfd4ff, 1.05, 7, 1.6)
-    footKey.position.set(0.6, 2.6, -0.8)
-    obj.add(footKey)
-    // Cyan rim from behind — separates him from dark asphalt, comic-hero style
-    const footRim = new THREE.PointLight(0x22d3ee, 1.1, 5.5, 1.8)
-    footRim.position.set(-0.7, 1.6, 0.9)
-    obj.add(footRim)
+    // Tactical heist-runner gear mounted in world-normalized meters on inner obj
+    // (compensates for armature scale `s` so pack & holster fit every rig cleanly)
+    const invS = s > 1e-4 ? 1 / s : 1
+    const gear = new THREE.Group()
+    gear.scale.setScalar(invS)
+    gear.position.y = -this.footBaseY * invS
+    const nylonMat = new THREE.MeshStandardMaterial({ color: 0x161b26, roughness: 0.72, metalness: 0.14 })
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0x0d1017, roughness: 0.82, metalness: 0.12 })
+    const metalClipMat = new THREE.MeshStandardMaterial({ color: 0x9aa6ba, roughness: 0.25, metalness: 0.9 })
+    const trimAccentMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0f5f72, emissiveIntensity: 0.65, roughness: 0.35 })
+    // Sleek heist sling pack on the upper back (iconic silhouette from chase cam)
+    const packMain = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.15), nylonMat)
+    packMain.position.set(0, 1.24, -0.17)
+    const packPocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.05), strapMat)
+    packPocket.position.set(0, 1.15, -0.25)
+    const packZip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.018, 0.02), metalClipMat)
+    packZip.position.set(0, 1.26, -0.255)
+    const packTrim = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.022, 0.02), trimAccentMat)
+    packTrim.position.set(0, 1.4, -0.245)
+    // Diagonal tactical sling strap + buckle across torso
+    const slingL = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.46, 0.24), strapMat)
+    slingL.position.set(-0.12, 1.26, -0.04)
+    const slingR = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.46, 0.24), strapMat)
+    slingR.position.set(0.12, 1.26, -0.04)
+    // Hip holster + compact tactical sidearm on right hip
+    const holster = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 0.12), strapMat)
+    holster.position.set(0.21, 0.86, 0.02)
+    const pistolGrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 0.055), metalClipMat)
+    pistolGrip.position.set(0.22, 0.94, 0.0)
+    pistolGrip.rotation.x = -0.35
+    gear.add(packMain, packPocket, packZip, packTrim, slingL, slingR, holster, pistolGrip)
+    obj.add(gear)
+
     const wrap = new THREE.Group()
     wrap.add(obj)
+    // Hero key + rim lights mounted on wrap (real-world meter offsets regardless of rig scale)
+    const footKey = new THREE.PointLight(0xdce8ff, 1.15, 7.5, 1.6)
+    footKey.position.set(0.7, 2.5, 1.1)
+    wrap.add(footKey)
+    const footRim = new THREE.PointLight(0x22d3ee, 1.0, 5.5, 1.8)
+    footRim.position.set(-0.8, 1.8, -1.1)
+    wrap.add(footRim)
     this.scene.add(wrap)
     this.footMesh = wrap
     this.footMixer = new THREE.AnimationMixer(obj)
