@@ -6761,21 +6761,71 @@ export class GameEngine {
 
   private spawnDrones(): void {
     const rand = seededRand(555)
+    // Shared materials & geometries for modern tactical police quadcopters
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.38, metalness: 0.72 })
+    const accentMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.45 })
+    const armMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 })
+    const rotorMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false })
+    const redLedMat = new THREE.MeshBasicMaterial({ color: 0xff2a4a })
+    const blueLedMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6 })
+    const lensMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+
+    const hullGeom = new THREE.BoxGeometry(0.68, 0.22, 0.92)
+    const canopyGeom = new THREE.BoxGeometry(0.46, 0.14, 0.56)
+    const armGeom = new THREE.BoxGeometry(1.78, 0.06, 0.09)
+    const motorGeom = new THREE.CylinderGeometry(0.08, 0.09, 0.14, 8)
+    const rotorGeom = new THREE.CylinderGeometry(0.38, 0.38, 0.02, 12)
+    const gimbalGeom = new THREE.SphereGeometry(0.16, 10, 8)
+    const lensGeom = new THREE.CylinderGeometry(0.08, 0.08, 0.06, 8)
+    const ledGeom = new THREE.BoxGeometry(0.24, 0.07, 0.09)
+    const antGeom = new THREE.CylinderGeometry(0.02, 0.03, 0.55, 4)
+
+    const rotorOffsets: [number, number][] = [
+      [-0.62, -0.62],
+      [0.62, -0.62],
+      [-0.62, 0.62],
+      [0.62, 0.62],
+    ]
+
     for (let k = 0; k < 6; k++) {
       const g = new THREE.Group()
-      const body = new THREE.Mesh(
-        new THREE.SphereGeometry(0.9, 12, 10),
-        new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.4, metalness: 0.7 })
-      )
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.35, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3355 }))
-      eye.position.set(0, -0.15, 0.7)
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.09, 8, 24), new THREE.MeshBasicMaterial({ color: 0xff3355 }))
-      ring.rotation.x = Math.PI / 2
-      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.8, 4), new THREE.MeshBasicMaterial({ color: 0x8899aa }))
-      antenna.position.y = 1.1
-      g.add(body, eye, ring, antenna)
+      const body = new THREE.Mesh(hullGeom, hullMat)
+      const canopy = new THREE.Mesh(canopyGeom, accentMat)
+      canopy.position.set(0, 0.16, -0.04)
+
+      // X-frame arms
+      const armA = new THREE.Mesh(armGeom, armMat)
+      armA.rotation.y = Math.PI / 4
+      const armB = new THREE.Mesh(armGeom, armMat)
+      armB.rotation.y = -Math.PI / 4
+
+      // Four corner motors + blurred rotor discs
+      for (const [rx, rz] of rotorOffsets) {
+        const motor = new THREE.Mesh(motorGeom, hullMat)
+        motor.position.set(rx, 0.05, rz)
+        const rotor = new THREE.Mesh(rotorGeom, rotorMat)
+        rotor.position.set(rx, 0.13, rz)
+        g.add(motor, rotor)
+      }
+
+      // Underside optical sensor gimbal
+      const gimbal = new THREE.Mesh(gimbalGeom, hullMat)
+      gimbal.position.set(0, -0.18, 0.24)
+      const lens = new THREE.Mesh(lensGeom, lensMat)
+      lens.rotation.x = Math.PI / 2
+      lens.position.set(0, -0.18, 0.38)
+
+      // Police red/blue strobe pods + whip antenna
+      const redPod = new THREE.Mesh(ledGeom, redLedMat)
+      redPod.position.set(-0.22, 0.14, 0.38)
+      const bluePod = new THREE.Mesh(ledGeom, blueLedMat)
+      bluePod.position.set(0.22, 0.14, 0.38)
+      const antenna = new THREE.Mesh(antGeom, armMat)
+      antenna.position.set(0, 0.45, -0.3)
+
+      g.add(body, canopy, armA, armB, gimbal, lens, redPod, bluePod, antenna)
       const p = roadPoint(rand)
-      g.position.set(p.x, 2.2, p.z)
+      g.position.set(p.x, 2.5, p.z)
       this.scene.add(g)
       this.drones.push({ mesh: g, pos: g.position.clone(), vel: new THREE.Vector3(), wp: roadPoint(rand), bob: rand() * 10 })
     }
@@ -9804,21 +9854,22 @@ export class GameEngine {
   private updateChaseSpotlight(): void {
     const active = this.heat >= 1 && !this.busted && !this.wrecked && this.cruiserNearest < 40
     if (active && !this.chaseSpot) {
-      this.chaseSpot = new THREE.SpotLight(0xcfe6ff, 0, 140, 0.32, 0.45, 1)
+      this.chaseSpot = new THREE.SpotLight(0xdbeafe, 0, 140, 0.32, 0.55, 1)
       // Adding a light mid-game recompiles every material: on a phone that is
       // a visible freeze the moment a chase starts. Phones get the beam cone only.
       if (!this.lowPower) this.scene.add(this.chaseSpot, this.chaseSpot.target)
       const coneGeom = new THREE.CylinderGeometry(0.6, 7.5, 34, 16, 1, true)
       coneGeom.translate(0, -17, 0) // origin at the top, opens downward
       this.chaseCone = new THREE.Mesh(coneGeom, new THREE.MeshBasicMaterial({
-        color: 0xcfe6ff, transparent: true, opacity: 0.1, depthWrite: false,
+        color: 0xdbeafe, transparent: true, opacity: 0.05, depthWrite: false,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       }))
       this.chaseCone.visible = false
       this.scene.add(this.chaseCone)
     }
     if (!this.chaseSpot || !this.chaseCone) return
-    if (!active) {
+    const k = this.darkness()
+    if (!active || k <= 0.02) {
       this.chaseSpot.intensity = 0
       this.chaseCone.visible = false
       return
@@ -9830,12 +9881,13 @@ export class GameEngine {
     const sy = 34
     this.chaseSpot.position.set(sx, sy, sz)
     this.chaseSpot.target.position.set(this.pos.x, 0.5, this.pos.z)
-    this.chaseSpot.intensity = 260
+    // Balanced intensity scaled by darkness so close chases stay crisp without white-out
+    this.chaseSpot.intensity = 115 * k
     this.chaseCone.visible = true
     this.chaseCone.position.set(sx, sy, sz)
     const dir = new THREE.Vector3(this.pos.x - sx, 0.5 - sy, this.pos.z - sz).normalize()
     this.chaseCone.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir)
-    ;(this.chaseCone.material as THREE.MeshBasicMaterial).opacity = 0.08 + Math.sin(this.time * 6) * 0.03
+    ;(this.chaseCone.material as THREE.MeshBasicMaterial).opacity = (0.045 + Math.sin(this.time * 6) * 0.014) * k
   }
 
   private grantCash(amount: number): void {    const save = this.hooks.getSave()
