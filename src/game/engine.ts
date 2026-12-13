@@ -1061,8 +1061,8 @@ export class GameEngine {
     })()
     if (ripple) this.waterTex = ripple
     // Water — real animated sea: three overlapping swells displaced in the vertex
-    // shader (GPU, zero CPU cost) + rolling foam bands that wash up the sand
-    const waterMat = new THREE.MeshStandardMaterial({ color: theme.water, metalness: 0.2, roughness: 0.45, map: ripple ?? undefined })
+    // shader (GPU, zero CPU cost) + rolling foam bands & crisp turquoise glint
+    const waterMat = new THREE.MeshStandardMaterial({ color: theme.water, metalness: 0.36, roughness: 0.24, map: ripple ?? undefined })
     this.scene.userData.waterMat = waterMat
     const timeU = { value: 0 }
     this.scene.userData.waterTime = timeU
@@ -2647,35 +2647,34 @@ export class GameEngine {
   }
 
   private genSkyline(): void {
-    // Distant skyline outside the playable area — windowed facades, rooftop
-    // tiers and antenna spires, so the horizon reads as a working city.
+    // Scenic Miami coastal horizon across the bay — sunlit Art-Deco/coastal towers,
+    // tropical islands with sandy beaches, and sailboats dotting the sea.
     const rand = seededRand(2024)
     const facade = (() => {
       const c = document.createElement('canvas')
       c.width = 128; c.height = 256
       const g = c.getContext('2d')
       if (!g) return null
-      // Subtle vertical curtain-wall gradient + structural pilasters for depth
+      // Bright coastal curtain-wall gradient (sunlit ivory/sky-glass by day, tinted cool at night)
       const bg = g.createLinearGradient(0, 0, 0, 256)
-      bg.addColorStop(0, '#2a3348')
-      bg.addColorStop(0.55, '#1d2436')
-      bg.addColorStop(1, '#121624')
+      bg.addColorStop(0, '#eef5fc')
+      bg.addColorStop(0.55, '#c7daec')
+      bg.addColorStop(1, '#9ab5d1')
       g.fillStyle = bg
       g.fillRect(0, 0, 128, 256)
-      g.fillStyle = 'rgba(8,12,24,0.45)'
+      g.fillStyle = 'rgba(255,255,255,0.28)'
       for (let x = 0; x < 128; x += 16) g.fillRect(x, 0, 3, 256)
       const cols = 8, rows = 22
       for (let y = 0; y < rows; y++) {
-        // Occasional dark mechanical floor band breaks up repetitive grids
         const mechFloor = y === 7 || y === 15
-        const floorLitChance = mechFloor ? 0.06 : 0.42
+        const floorLitChance = mechFloor ? 0.08 : 0.44
         for (let x = 0; x < cols; x++) {
           const lit = rand() < floorLitChance
           if (lit) {
             const roll = rand()
-            g.fillStyle = roll < 0.52 ? '#ffd489' : roll < 0.78 ? '#7be4ff' : roll < 0.92 ? '#ff6ec7' : '#c4b5fd'
+            g.fillStyle = roll < 0.52 ? '#ffe09e' : roll < 0.78 ? '#7be8ff' : roll < 0.92 ? '#ff7ec9' : '#d0c2ff'
           } else {
-            g.fillStyle = '#121724'
+            g.fillStyle = '#5c7c9e'
           }
           g.fillRect(5 + x * 16, 7 + y * 11, 9, 6)
         }
@@ -2686,59 +2685,121 @@ export class GameEngine {
     })()
     const geom = new THREE.BoxGeometry(1, 1, 1)
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, map: facade ?? undefined, emissive: 0xffffff,
-      emissiveMap: facade ?? undefined, emissiveIntensity: 0.55, roughness: 0.85, metalness: 0.12,
+      color: 0xf4f7fb, map: facade ?? undefined, emissive: 0xffffff,
+      emissiveMap: facade ?? undefined, emissiveIntensity: 0.45, roughness: 0.72, metalness: 0.18,
     })
-    this.scene.userData.skylineMat = mat // theme hook: dim window glow by day
+    this.scene.userData.skylineMat = mat // theme hook: sunlit coastal ivory by day, twilight by night
     const count = 64
     const inst = new THREE.InstancedMesh(geom, mat, count * 2)
     const m4 = new THREE.Matrix4()
     const tCol = new THREE.Color()
+    const coastalPalette = [0xfff6ea, 0xd8f3f8, 0xffdfd4, 0xe4ecff, 0xf2f7ef, 0xffeacc]
     let idx = 0
     const antennaSpots: { x: number; z: number; y: number; h: number }[] = []
     const crownSpots: { x: number; z: number; y: number; w: number; col: number }[] = []
     const crownPalette = [0x22d3ee, 0xff2d95, 0xc084fc, 0xffba66]
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + rand() * 0.1
-      const r = 480 + rand() * 260
-      // Dense, taller CBD cluster across the bay (south-west) — the horizon
-      // reads like a harbour city still being built
+      const r = 490 + rand() * 250
       const bias = Math.cos(ang - 2.5) * 0.5 + 0.5
-      const h = (50 + rand() * 130) * (1 + bias * 0.85)
-      const w = 24 + rand() * 40
+      const h = (44 + rand() * 115) * (1 + bias * 0.85)
+      const w = 22 + rand() * 34
       const x = Math.cos(ang) * r
       const z = Math.sin(ang) * r
-      // Per-tower architectural contrast & twilight undertone variation
-      const lum = 0.68 + rand() * 0.36
-      const hueShift = (rand() - 0.5) * 0.12
-      tCol.setRGB(lum * (0.94 + hueShift), lum * 0.96, lum * (1.06 - hueShift * 0.5))
+      tCol.setHex(coastalPalette[i % coastalPalette.length])
+      tCol.multiplyScalar(0.86 + rand() * 0.18)
       m4.makeScale(w, h, w)
       m4.setPosition(x, h / 2 - 2, z)
       inst.setMatrixAt(idx, m4)
       inst.setColorAt(idx, tCol)
       idx++
-      // rooftop setback tier on the taller towers
       let topY = h - 2
       let topW = w
-      if (h > 90) {
+      if (h > 84) {
         const th = h * (0.18 + rand() * 0.14)
         m4.makeScale(w * 0.55, th, w * 0.55)
         m4.setPosition(x, h - 2 + th / 2, z)
         inst.setMatrixAt(idx, m4)
-        inst.setColorAt(idx, tCol.clone().multiplyScalar(1.08))
+        inst.setColorAt(idx, tCol.clone().multiplyScalar(1.06))
         idx++
         topY = h - 2 + th
         topW = w * 0.55
       }
-      if (h > 105 && rand() < 0.65) {
+      if (h > 96 && rand() < 0.65) {
         crownSpots.push({ x, z, y: topY - 1.2, w: topW * 1.03, col: crownPalette[i % crownPalette.length] })
       }
-      if (rand() < 0.5) antennaSpots.push({ x, z, y: h - 2 + (h > 90 ? h * 0.25 : 0), h: 12 + rand() * 18 })
+      if (rand() < 0.5) antennaSpots.push({ x, z, y: h - 2 + (h > 84 ? h * 0.25 : 0), h: 12 + rand() * 18 })
     }
     inst.count = idx
     inst.instanceMatrix.needsUpdate = true
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true
     this.scene.add(inst)
+
+    // Scenic tropical islands & green headlands across the bay
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xf4dfb6, roughness: 0.92 })
+    const hillMat = new THREE.MeshStandardMaterial({ color: 0x3b8c58, roughness: 0.88 })
+    const islandSandGeo = new THREE.CylinderGeometry(0.75, 1, 1, 12)
+    const islandHillGeo = new THREE.ConeGeometry(1, 1, 9)
+    const islandCount = 12
+    const sandInst = new THREE.InstancedMesh(islandSandGeo, sandMat, islandCount)
+    const hillInst = new THREE.InstancedMesh(islandHillGeo, hillMat, islandCount * 2)
+    let hillIdx = 0
+    for (let i = 0; i < islandCount; i++) {
+      const ang = (i / islandCount) * Math.PI * 2 + 0.18 + rand() * 0.2
+      const r = 370 + rand() * 120
+      const ix = Math.cos(ang) * r
+      const iz = Math.sin(ang) * r
+      const rad = 26 + rand() * 34
+      m4.makeScale(rad, 4.2, rad * (0.65 + rand() * 0.35))
+      m4.setPosition(ix, 0.8, iz)
+      sandInst.setMatrixAt(i, m4)
+      const peaks = 1 + (rand() < 0.65 ? 1 : 0)
+      for (let p = 0; p < peaks; p++) {
+        const pr = rad * (0.42 + rand() * 0.25)
+        const ph = 10 + rand() * 18
+        m4.makeScale(pr, ph, pr * (0.7 + rand() * 0.3))
+        m4.setPosition(ix + (rand() - 0.5) * rad * 0.55, ph * 0.45 + 1.5, iz + (rand() - 0.5) * rad * 0.55)
+        hillInst.setMatrixAt(hillIdx++, m4)
+      }
+    }
+    sandInst.instanceMatrix.needsUpdate = true
+    hillInst.count = hillIdx
+    hillInst.instanceMatrix.needsUpdate = true
+    this.scene.add(sandInst, hillInst)
+
+    // White sailboats & yachts dotting the bay for a lively coastal horizon
+    const boatCount = 22
+    const hullInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2.2, 0.9, 6.2),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.15 }),
+      boatCount
+    )
+    const sailInst = new THREE.InstancedMesh(
+      new THREE.ConeGeometry(2.4, 7.2, 3),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 }),
+      boatCount
+    )
+    const boatQ = new THREE.Quaternion()
+    const boatS = new THREE.Vector3(1, 1, 1)
+    const boatP = new THREE.Vector3()
+    const yUp = new THREE.Vector3(0, 1, 0)
+    for (let i = 0; i < boatCount; i++) {
+      const ang = (i / boatCount) * Math.PI * 2 + rand() * 0.22
+      const r = 285 + rand() * 175
+      const bx = Math.cos(ang) * r
+      const bz = Math.sin(ang) * r
+      const rot = rand() * Math.PI * 2
+      boatQ.setFromAxisAngle(yUp, rot)
+      boatP.set(bx, 0.22, bz)
+      m4.compose(boatP, boatQ, boatS)
+      hullInst.setMatrixAt(i, m4)
+      boatP.set(bx, 4.1, bz)
+      m4.compose(boatP, boatQ, boatS)
+      sailInst.setMatrixAt(i, m4)
+    }
+    hullInst.instanceMatrix.needsUpdate = true
+    sailInst.instanceMatrix.needsUpdate = true
+    this.scene.add(hullInst, sailInst)
     // Slim Synth-Noir neon crown bands on the tallest distant skyline towers
     if (crownSpots.length > 0) {
       const crownMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72, fog: true })
@@ -7453,10 +7514,16 @@ export class GameEngine {
       lamp.pool.opacity = m.pool
       lamp.glow.opacity = m.glow
     }
+    const skyDark = Math.min(1, m.headSpot / 250)
     const sk = this.scene.userData.skylineMat as THREE.MeshStandardMaterial | undefined
-    if (sk) sk.emissiveIntensity = m.skyEm
+    if (sk) {
+      sk.emissiveIntensity = m.skyEm
+      this._ca.setHex(0xf4f7fb)
+      this._cb.setHex(0x4b5c82)
+      sk.color.copy(this._ca).lerp(this._cb, skyDark)
+    }
     const skCrown = this.scene.userData.skylineCrownMat as THREE.MeshBasicMaterial | undefined
-    if (skCrown) skCrown.opacity = 0.72 * Math.min(1, m.headSpot / 250)
+    if (skCrown) skCrown.opacity = 0.72 * skyDark
     this.headSpot.intensity = m.headSpot
     const winMat = this.scene.userData.winMat as THREE.MeshBasicMaterial | undefined
     if (winMat) winMat.color.setHex(m.winColor)
