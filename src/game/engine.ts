@@ -1248,6 +1248,7 @@ export class GameEngine {
         }
       }
     }
+    this.buildMiamiBeachLife(beachInner, beachOuter)
 
     // Ground slab — procedural asphalt grain, tinted by theme (reads as real tarmac, not a flat color)
     const asphalt = (() => {
@@ -2644,6 +2645,303 @@ export class GameEngine {
       this.buildings.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6 })
       void i
     })
+  }
+
+  private buildMiamiBeachLife(beachInner: number, beachOuter: number): void {
+    // Lively Miami Beach scene along all 4 shorelines: sunbathers in vibrant swimwear/bikinis,
+    // beach dogs, street food & drink stalls along the boardwalk, and pastel lifeguard towers.
+    // All props live strictly on the outer sand ring with a clear 15m lane around spawn (8, 226).
+    const rand = seededRand(88305)
+    const SPAWN_X = 8
+    const SPAWN_Z = 226
+    const beachGroup = new THREE.Group()
+    const nearSpawn = (x: number, z: number) => (x - SPAWN_X) ** 2 + (z - SPAWN_Z) ** 2 < 16 * 16
+
+    const skinPalette = [0xf2c6a0, 0xe0a97c, 0xc68658, 0x9b623c, 0xf7d5b5]
+    const swimPalette = [0xff4d8d, 0x00d2d3, 0xffc312, 0xff6b6b, 0x1dd1a1, 0xa29bfe, 0xff9ff3]
+    const hairPalette = [0x2b1d14, 0x5c3a21, 0xd4a259, 0x1c1c24, 0x8b4513]
+    const skinMats = skinPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72 }))
+    const swimMats = swimPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55 }))
+    const hairMats = hairPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }))
+    const shadeMat = new THREE.MeshStandardMaterial({ color: 0x151822, roughness: 0.2, metalness: 0.6 })
+
+    // Shared character geometries
+    const headGeo = new THREE.SphereGeometry(0.17, 8, 8)
+    const hairGeo = new THREE.SphereGeometry(0.18, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62)
+    const torsoGeo = new THREE.BoxGeometry(0.36, 0.44, 0.2)
+    const topBandGeo = new THREE.BoxGeometry(0.38, 0.14, 0.22)
+    const bottomGeo = new THREE.BoxGeometry(0.37, 0.16, 0.22)
+    const limbGeo = new THREE.BoxGeometry(0.11, 0.48, 0.11)
+    const armGeo = new THREE.BoxGeometry(0.09, 0.38, 0.09)
+    const glassGeo = new THREE.BoxGeometry(0.24, 0.06, 0.08)
+
+    const makeBeachgoer = (lying: boolean): THREE.Group => {
+      const g = new THREE.Group()
+      const skin = skinMats[Math.floor(rand() * skinMats.length)]
+      const swim = swimMats[Math.floor(rand() * swimMats.length)]
+      const hair = hairMats[Math.floor(rand() * hairMats.length)]
+      const torso = new THREE.Mesh(torsoGeo, skin)
+      const topBand = new THREE.Mesh(topBandGeo, swim)
+      const bottom = new THREE.Mesh(bottomGeo, swim)
+      const head = new THREE.Mesh(headGeo, skin)
+      const hairM = new THREE.Mesh(hairGeo, hair)
+      const shades = new THREE.Mesh(glassGeo, shadeMat)
+      const legL = new THREE.Mesh(limbGeo, skin)
+      const legR = new THREE.Mesh(limbGeo, skin)
+      const armL = new THREE.Mesh(armGeo, skin)
+      const armR = new THREE.Mesh(armGeo, skin)
+      if (lying) {
+        // Relaxed sunbathing pose on a towel
+        torso.position.set(0, 0.18, 0)
+        torso.rotation.x = Math.PI / 2 - 0.15
+        topBand.position.set(0, 0.2, -0.06)
+        topBand.rotation.x = Math.PI / 2 - 0.15
+        bottom.position.set(0, 0.16, 0.16)
+        bottom.rotation.x = Math.PI / 2
+        head.position.set(0, 0.28, -0.34)
+        hairM.position.set(0, 0.31, -0.36)
+        shades.position.set(0, 0.34, -0.26)
+        legL.position.set(-0.1, 0.14, 0.5)
+        legL.rotation.x = Math.PI / 2
+        legR.position.set(0.1, 0.14, 0.5)
+        legR.rotation.x = Math.PI / 2
+        armL.position.set(-0.24, 0.15, -0.06)
+        armL.rotation.x = Math.PI / 2
+        armR.position.set(0.24, 0.15, -0.06)
+        armR.rotation.x = Math.PI / 2
+      } else {
+        // Standing / chatting in swimwear
+        legL.position.set(-0.1, 0.24, 0)
+        legR.position.set(0.1, 0.24, 0)
+        bottom.position.set(0, 0.54, 0)
+        torso.position.set(0, 0.78, 0)
+        topBand.position.set(0, 0.84, 0)
+        head.position.set(0, 1.16, 0)
+        hairM.position.set(0, 1.19, -0.01)
+        shades.position.set(0, 1.17, 0.14)
+        armL.position.set(-0.24, 0.76, 0)
+        armL.rotation.z = 0.12
+        armR.position.set(0.24, 0.76, 0)
+        armR.rotation.z = -0.12
+      }
+      g.add(torso, topBand, bottom, head, hairM, shades, legL, legR, armL, armR)
+      return g
+    }
+
+    // Friendly low-poly beach dogs
+    const dogCoatMats = [0xd4a359, 0x8d5524, 0xf2e3c6, 0x5c4033].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.88 })
+    )
+    const dogNoseMat = new THREE.MeshStandardMaterial({ color: 0x1b1918, roughness: 0.4 })
+    const dogBodyGeo = new THREE.BoxGeometry(0.28, 0.24, 0.54)
+    const dogHeadGeo = new THREE.BoxGeometry(0.22, 0.2, 0.24)
+    const dogEarGeo = new THREE.BoxGeometry(0.06, 0.14, 0.08)
+    const dogLegGeo = new THREE.BoxGeometry(0.08, 0.22, 0.08)
+    const dogTailGeo = new THREE.BoxGeometry(0.06, 0.22, 0.06)
+    const dogNoseGeo = new THREE.BoxGeometry(0.08, 0.06, 0.06)
+
+    const makeBeachDog = (): THREE.Group => {
+      const d = new THREE.Group()
+      const coat = dogCoatMats[Math.floor(rand() * dogCoatMats.length)]
+      const body = new THREE.Mesh(dogBodyGeo, coat)
+      body.position.set(0, 0.28, 0)
+      const head = new THREE.Mesh(dogHeadGeo, coat)
+      head.position.set(0, 0.42, 0.3)
+      const nose = new THREE.Mesh(dogNoseGeo, dogNoseMat)
+      nose.position.set(0, 0.4, 0.43)
+      const earL = new THREE.Mesh(dogEarGeo, coat)
+      earL.position.set(-0.12, 0.41, 0.28)
+      const earR = new THREE.Mesh(dogEarGeo, coat)
+      earR.position.set(0.12, 0.41, 0.28)
+      const tail = new THREE.Mesh(dogTailGeo, coat)
+      tail.position.set(0, 0.4, -0.3)
+      tail.rotation.x = -0.55
+      for (const [lx, lz] of [[-0.09, 0.18], [0.09, 0.18], [-0.09, -0.18], [0.09, -0.18]]) {
+        const leg = new THREE.Mesh(dogLegGeo, coat)
+        leg.position.set(lx, 0.11, lz)
+        d.add(leg)
+      }
+      d.add(body, head, nose, earL, earR, tail)
+      return d
+    }
+
+    // Populate 48 beachgoers + 18 beach dogs + colorful towels across all 4 sandy beaches
+    const towelGeo = new THREE.BoxGeometry(1.15, 0.04, 2.05)
+    for (let side = 0; side < 4; side++) {
+      for (let i = 0; i < 12; i++) {
+        const along = (rand() * 2 - 1) * (HALF - 8)
+        const out = beachInner + 7 + rand() * (beachOuter - beachInner - 15)
+        let x = 0
+        let z = 0
+        if (side === 0) { x = along; z = -out }
+        else if (side === 1) { x = along; z = out }
+        else if (side === 2) { x = -out; z = along }
+        else { x = out; z = along }
+        if (nearSpawn(x, z)) continue
+
+        const lying = i % 3 !== 0
+        const rot = rand() * Math.PI * 2
+        if (lying) {
+          const towel = new THREE.Mesh(towelGeo, swimMats[Math.floor(rand() * swimMats.length)])
+          towel.position.set(x, 0.08, z)
+          towel.rotation.y = rot
+          beachGroup.add(towel)
+        }
+        const person = makeBeachgoer(lying)
+        person.position.set(x, 0.08, z)
+        person.rotation.y = rot
+        beachGroup.add(person)
+
+        // Add a beach dog beside ~38% of beachgoers
+        if (rand() < 0.38) {
+          const dog = makeBeachDog()
+          dog.position.set(x + (rand() - 0.5) * 2.2, 0.06, z + (rand() - 0.5) * 2.2)
+          dog.rotation.y = rand() * Math.PI * 2
+          beachGroup.add(dog)
+        }
+      }
+    }
+
+    // Miami Beach Street Food & Tiki Drink Stalls along the boardwalk edge (12 stalls — 3 per side)
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0xb07d4f, roughness: 0.82 })
+    const counterTopMat = new THREE.MeshStandardMaterial({ color: 0xfef3e2, roughness: 0.5 })
+    const awningColors = [0xff6b8b, 0x00cfc8, 0xffbe3b, 0x4ecdc4]
+    const menuMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe599 })
+    const cupColors = [0xff5252, 0x22d3ee, 0xfacc15, 0xf472b6]
+    const stallCounterGeo = new THREE.BoxGeometry(3.8, 1.1, 1.4)
+    const stallTopGeo = new THREE.BoxGeometry(4.0, 0.14, 1.6)
+    const stallPostGeo = new THREE.CylinderGeometry(0.07, 0.07, 2.7, 6)
+    const stallRoofGeo = new THREE.BoxGeometry(4.4, 0.24, 2.3)
+    const stallStripeGeo = new THREE.BoxGeometry(0.55, 0.26, 2.34)
+    const menuGeo = new THREE.BoxGeometry(1.5, 0.65, 0.08)
+    const stoolSeatGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.08, 8)
+    const stoolLegGeo = new THREE.CylinderGeometry(0.05, 0.06, 0.62, 6)
+    const cupGeo = new THREE.CylinderGeometry(0.07, 0.05, 0.2, 6)
+
+    for (let side = 0; side < 4; side++) {
+      for (let sIdx = 0; sIdx < 3; sIdx++) {
+        const along = (-0.55 + sIdx * 0.55) * HALF + (rand() - 0.5) * 18
+        const out = beachInner + 4.8
+        let x = 0
+        let z = 0
+        let faceRot = 0
+        if (side === 0) { x = along; z = -out; faceRot = Math.PI }
+        else if (side === 1) { x = along; z = out; faceRot = 0 }
+        else if (side === 2) { x = -out; z = along; faceRot = -Math.PI / 2 }
+        else { x = out; z = along; faceRot = Math.PI / 2 }
+        if (nearSpawn(x, z)) continue
+
+        const stall = new THREE.Group()
+        const counter = new THREE.Mesh(stallCounterGeo, woodMat)
+        counter.position.set(0, 0.55, 0)
+        const top = new THREE.Mesh(stallTopGeo, counterTopMat)
+        top.position.set(0, 1.15, 0)
+        const awningMat = new THREE.MeshStandardMaterial({
+          color: awningColors[(side + sIdx) % awningColors.length],
+          roughness: 0.65,
+        })
+        const whiteAwning = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 })
+        const roof = new THREE.Mesh(stallRoofGeo, awningMat)
+        roof.position.set(0, 2.72, 0.1)
+        roof.rotation.x = 0.12
+        stall.add(counter, top, roof)
+        // Pastel awning stripes
+        for (let sx = -1.65; sx <= 1.65; sx += 1.1) {
+          const stripe = new THREE.Mesh(stallStripeGeo, whiteAwning)
+          stripe.position.set(sx, 2.74, 0.1)
+          stripe.rotation.x = 0.12
+          stall.add(stripe)
+        }
+        // 4 canopy posts
+        for (const [px, pz] of [[-1.85, -0.65], [1.85, -0.65], [-1.85, 0.65], [1.85, 0.65]]) {
+          const post = new THREE.Mesh(stallPostGeo, woodMat)
+          post.position.set(px, 1.35, pz)
+          stall.add(post)
+        }
+        // Menu sign & warm fairy light bulbs
+        const menu = new THREE.Mesh(menuGeo, menuMat)
+        menu.position.set(0, 2.25, 0.72)
+        stall.add(menu)
+        for (let bx = -1.7; bx <= 1.7; bx += 0.68) {
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), bulbMat)
+          bulb.position.set(bx, 2.52, 0.96)
+          stall.add(bulb)
+        }
+        // Colorful drinks / street food trays on counter
+        for (let c = 0; c < 4; c++) {
+          const cup = new THREE.Mesh(cupGeo, new THREE.MeshStandardMaterial({ color: cupColors[c], roughness: 0.35 }))
+          cup.position.set(-1.1 + c * 0.72, 1.32, 0.25)
+          stall.add(cup)
+        }
+        // 2 bar stools in front + vendor behind counter
+        for (const sx of [-0.95, 0.95]) {
+          const seat = new THREE.Mesh(stoolSeatGeo, awningMat)
+          seat.position.set(sx, 0.66, 1.35)
+          const leg = new THREE.Mesh(stoolLegGeo, woodMat)
+          leg.position.set(sx, 0.31, 1.35)
+          stall.add(seat, leg)
+        }
+        const vendor = makeBeachgoer(false)
+        vendor.position.set(0, 0.02, -0.95)
+        stall.add(vendor)
+
+        stall.position.set(x, 0.06, z)
+        stall.rotation.y = faceRot
+        beachGroup.add(stall)
+      }
+    }
+
+    // Iconic Miami Pastel Lifeguard Towers (8 towers — 2 per shoreline facing the sea)
+    const towerPalette = [0xff8fab, 0x56cfe1, 0x80ed99, 0xffb703]
+    const stiltGeo = new THREE.BoxGeometry(0.18, 2.2, 0.18)
+    const deckGeo = new THREE.BoxGeometry(3.2, 0.22, 3.2)
+    const cabinGeo = new THREE.BoxGeometry(2.3, 2.0, 2.2)
+    const roofGeo = new THREE.BoxGeometry(3.1, 0.22, 2.9)
+    const winGeo = new THREE.BoxGeometry(1.7, 0.72, 2.26)
+    const towerWinMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.25, metalness: 0.5 })
+    const towerWhite = new THREE.MeshStandardMaterial({ color: 0xfdfdfd, roughness: 0.7 })
+
+    for (let side = 0; side < 4; side++) {
+      for (let t = 0; t < 2; t++) {
+        const along = (t === 0 ? -0.35 : 0.35) * HALF
+        const out = beachInner + 22
+        let x = 0
+        let z = 0
+        let rot = 0
+        if (side === 0) { x = along; z = -out; rot = Math.PI }
+        else if (side === 1) { x = along; z = out; rot = 0 }
+        else if (side === 2) { x = -out; z = along; rot = -Math.PI / 2 }
+        else { x = out; z = along; rot = Math.PI / 2 }
+        if (nearSpawn(x, z)) continue
+
+        const tower = new THREE.Group()
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: towerPalette[(side * 2 + t) % towerPalette.length],
+          roughness: 0.62,
+        })
+        for (const [sx, sz] of [[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3]]) {
+          const stilt = new THREE.Mesh(stiltGeo, woodMat)
+          stilt.position.set(sx, 1.1, sz)
+          tower.add(stilt)
+        }
+        const deck = new THREE.Mesh(deckGeo, woodMat)
+        deck.position.set(0, 2.2, 0)
+        const cabin = new THREE.Mesh(cabinGeo, bodyMat)
+        cabin.position.set(0, 3.3, -0.15)
+        const win = new THREE.Mesh(winGeo, towerWinMat)
+        win.position.set(0, 3.55, -0.15)
+        const roof = new THREE.Mesh(roofGeo, towerWhite)
+        roof.position.set(0, 4.48, -0.1)
+        roof.rotation.x = 0.14
+        tower.add(deck, cabin, win, roof)
+        tower.position.set(x, 0.06, z)
+        tower.rotation.y = rot
+        beachGroup.add(tower)
+      }
+    }
+
+    this.scene.add(beachGroup)
   }
 
   private genSkyline(): void {
