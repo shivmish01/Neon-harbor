@@ -6912,6 +6912,7 @@ export class GameEngine {
   }
 
   private syndicateBounties = 0
+  private rivalShotHits = new Map<string, number>()
 
   /** Live .io-style Syndicate Leaderboard (16 AI bots + player), rank perks & heist tier. */
   getSyndicateBoard(): SyndicateSnapshot {
@@ -9379,8 +9380,45 @@ export class GameEngine {
     const iz = mz + fz * hitD
     const iy = hit ? 1.1 : 1.35
     this.spawnTracer(mx, my, mz, ix, iy, iz, 0xffe27a)
+    // Crisp muzzle flash + subtle weapon recoil kick on inner hero rig
+    this.emitPuff(mx + fx * 0.25, my, mz + fz * 0.25, 0xffe27a, 0.34, 0.09, true)
+    this.footLean = Math.max(-0.22, this.footLean - 0.075)
     this.synth.shot(wpn.auto ?? false)
-    this.shake = Math.min(this.shake + 0.1, 0.6)
+    this.shake = Math.min(this.shake + 0.11, 0.6)
+    // On-foot Rival Bot Bounty takedowns (3 shots disables a cruising rival boss for $600)
+    let rivalHit = false
+    if (!hit && this.lastZoneId === 'harbor') {
+      for (const r of this.rivals) {
+        if (r.state !== 'cruise') continue
+        const rdx = r.mesh.position.x - mx
+        const rdz = r.mesh.position.z - mz
+        const rd = Math.hypot(rdx, rdz)
+        if (rd > wpn.reach || rd < 0.01) continue
+        const rdot = (rdx / rd) * fx + (rdz / rd) * fz
+        if (rdot < 0.9) continue
+        rivalHit = true
+        const hits = (this.rivalShotHits.get(r.id) ?? 0) + 1
+        this.emitPuff(r.mesh.position.x, 1.05, r.mesh.position.z, 0xffd166, 0.36, 0.24, true)
+        if (hits >= 3) {
+          this.rivalShotHits.set(r.id, 0)
+          r.state = 'cooldown'
+          r.cooldownUntil = this.time + 45
+          this.syndicateBounties += 1
+          this.grantCash(600)
+          this.grantXp(120)
+          this.synth.pickup()
+          for (let i = 0; i < 8; i++) {
+            this.emitPuff(r.mesh.position.x + (Math.random() - 0.5) * 2.2, 0.9 + Math.random(), r.mesh.position.z + (Math.random() - 0.5) * 2.2, i % 2 === 0 ? 0xfacc15 : 0x22d3ee, 0.34, 0.38, true)
+          }
+          const snap = this.getSyndicateBoard()
+          this.hooks.onToast(`🎯 BOUNTY CLAIMED ON FOOT — ${r.name} down! +$600 · Syndicate #${snap.playerRank}`, 'good')
+        } else {
+          this.rivalShotHits.set(r.id, hits)
+          this.hooks.onToast(`🎯 ${r.name} hit (${hits}/3) — keep firing to claim $600 bounty!`, 'info')
+        }
+        break
+      }
+    }
     if (hit) {
       const dx = hit.x - mx
       const dz = hit.z - mz
@@ -9395,13 +9433,14 @@ export class GameEngine {
       hit.idle?.stop()
       hit.pausing = false
       hit.panicT = 4
+      this.emitPuff(hit.x, 1.1, hit.z, 0xffd166, 0.3, 0.2, true)
       this.spawnCashDrop(hit.x, hit.z, 10 + Math.floor(Math.random() * 31))
       this.speakPanic(true)
       if (this.heatAllowed) {
         this.heat = Math.min(5, this.heat + 1)
         this.hooks.onToast(`Shots fired with the ${wpn.name} — the Patrol is coming (+1★)`, 'warn')
       }
-    } else if (this.heatAllowed) {
+    } else if (!rivalHit && this.heatAllowed) {
       this.heat = Math.min(5, this.heat + 0.2)
     }
     // Gunfire panic: a 30m ripple — everyone bolts, walkers sprint
