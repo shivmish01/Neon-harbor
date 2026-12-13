@@ -5696,7 +5696,11 @@ export class GameEngine {
   private applyZoneAtmosphere(zone: WorldZone): void {
     const arch = zone.arch
     if (!arch) return
-    if ((arch.hour ?? 'night') === 'night') {
+    // A day THEME (Harbor Day) owns the air even in night-hour cities —
+    // otherwise the zone's dark fog re-applies after the blend and turns the
+    // sunlit coastal skyline into black silhouettes.
+    const dayTheme = this.targetTheme?.id === 'day' || getTheme(this.hooks.getSave().theme).id === 'day'
+    if ((arch.hour ?? 'night') === 'night' && !dayTheme) {
       const fog = this.scene.fog as THREE.FogExp2 | null
       if (fog) {
         if (arch.fog) fog.color.set(arch.fog)
