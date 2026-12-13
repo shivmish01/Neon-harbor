@@ -7809,10 +7809,17 @@ export class GameEngine {
       fog.color.setHex(m.fog)
       fog.density = m.fogDensity
     }
+    const skyDark = Math.min(1, m.headSpot / 250)
     this.ambient.color.setHex(m.ambient)
     this.ambient.intensity = m.ambientI
+    // Dynamic coastal ground-bounce: warm sunlit sand bounce by day, cool indigo by night
+    this._ca.setHex(0xc9b394)
+    this._cb.setHex(0x3d4763)
+    this.ambient.groundColor.copy(this._ca).lerp(this._cb, skyDark)
     this.moon.color.setHex(m.moon)
-    this.moon.intensity = m.moonI
+    // Crisper directional sun contrast by day so Miami facades & beach props pop in 3D
+    this.moon.intensity = m.moonI * (1.18 - 0.18 * skyDark)
+    this.scene.environmentIntensity = 0.68 - 0.18 * skyDark
     if (this.groundMat) this.groundMat.color.setHex(m.ground)
     const wm = this.scene.userData.waterMat as THREE.MeshStandardMaterial | undefined
     if (wm) wm.color.setHex(m.water)
@@ -7825,7 +7832,6 @@ export class GameEngine {
       lamp.pool.opacity = m.pool
       lamp.glow.opacity = m.glow
     }
-    const skyDark = Math.min(1, m.headSpot / 250)
     const sk = this.scene.userData.skylineMat as THREE.MeshStandardMaterial | undefined
     if (sk) {
       sk.emissiveIntensity = m.skyEm
