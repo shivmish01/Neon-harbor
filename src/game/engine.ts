@@ -9214,7 +9214,7 @@ export class GameEngine {
     if (this.driver) this.driver.visible = false
     if (!this.footHinted) {
       this.footHinted = true
-      this.hooks.onToast('On foot — WASD to run, SPACE to jump, G to attack. Walk up to any car and press F to take it', 'info')
+      this.hooks.onToast('On foot — WASD to run, SPACE to jump, G to attack, V to dodge-roll. Walk up to any car and press F to take it', 'info')
     }
   }
 
@@ -9603,9 +9603,10 @@ export class GameEngine {
     if (moving) wish.normalize()
     // RUN by default — GTA-style. SHIFT is a full sprint; on touch, half-tilt
     // the stick for a walk, full tilt to sprint (stick-to-run).
-    // Tactical combat dodge-roll (Q key): snappy forward burst + tuck
+    // Tactical combat dodge-roll (V key — Q is weapon quick-switch, C is
+    // camera): snappy forward burst + tuck
     this.footDodgeCd = Math.max(0, this.footDodgeCd - dt)
-    const dodgeNow = this.keys.has('q')
+    const dodgeNow = this.keys.has('v')
     if (dodgeNow && !this.dodgeHeld && this.footGrounded && this.footDodgeCd <= 0) {
       this.footDodgeT = 0.34
       this.footDodgeCd = 0.95
