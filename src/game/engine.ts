@@ -17,7 +17,7 @@ import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, di
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
 import { Synth } from './audio'
 import { cloneCar, cloneCharacter, cloneHero, charMeasure, CITY_BY_KIND, type GameAssets } from './assets'
-import { buildSyndicateBoard, playerSyndicateScore, syndicateRankFor, type SyndicateSnapshot } from './syndicate'
+import { buildSyndicateBoard, playerSyndicateScore, syndicateRankFor, SYNDICATE_OPS, type SyndicateOpId, type SyndicateSnapshot } from './syndicate'
 import type { GameBridge, BridgeEvent } from '../bridge/GameBridge'
 
 // ---------- Public types shared with the React UI ----------
@@ -6963,10 +6963,22 @@ export class GameEngine {
 
   private syndicateBounties = 0
   private rivalShotHits = new Map<string, number>()
+  private syndicateOpsDone = new Set<SyndicateOpId>()
 
-  /** Live .io-style Syndicate Leaderboard (16 AI bots + player), rank perks & heist tier. */
+  private completeSyndicateOp(id: SyndicateOpId): void {
+    if (this.syndicateOpsDone.has(id)) return
+    const op = SYNDICATE_OPS.find((o) => o.id === id)
+    if (!op) return
+    this.syndicateOpsDone.add(id)
+    this.grantCash(op.reward)
+    this.grantXp(100)
+    this.synth.pickup()
+    this.hooks.onToast(`🏆 SYNDICATE OP COMPLETE — ${op.title} (+$${op.reward})`, 'good')
+  }
+
+  /** Live .io-style Syndicate Leaderboard (16 AI bots + player), rank perks, ops & heist tier. */
   getSyndicateBoard(): SyndicateSnapshot {
-    return buildSyndicateBoard(this.hooks.getSave(), this.time, this.syndicateBounties)
+    return buildSyndicateBoard(this.hooks.getSave(), this.time, this.syndicateBounties, this.syndicateOpsDone)
   }
 
   private updateRivals(dt: number): void {
@@ -7044,6 +7056,7 @@ export class GameEngine {
           this.syndicateBounties += 1
           const bounty = 600
           this.grantCash(bounty)
+          this.completeSyndicateOp('bounty')
           this.grantXp(120)
           this.synth.pickup()
           this.shake = Math.min(this.shake + 0.45, 0.9)
@@ -8523,6 +8536,7 @@ export class GameEngine {
       if (this.driftScore > 40) {
         const pay = this.addChain(this.driftScore, 'Drift bonus')
         save.stats.bestDrift = Math.max(save.stats.bestDrift, pay)
+        if (pay >= 200) this.completeSyndicateOp('legend')
         if (pay >= 500) this.unlockAchievement('drift-500')
         this.hooks.commit()
       }
@@ -9455,6 +9469,7 @@ export class GameEngine {
           r.cooldownUntil = this.time + 45
           this.syndicateBounties += 1
           this.grantCash(600)
+          this.completeSyndicateOp('bounty')
           this.grantXp(120)
           this.synth.pickup()
           for (let i = 0; i < 8; i++) {
@@ -10598,7 +10613,10 @@ export class GameEngine {
       this.pursuitT = this.pursuitT < 0 ? 0 : this.pursuitT + dt
       this.evadedT = -1
     } else {
-      if (this.chaseWas) this.evadedT = 0
+      if (this.chaseWas) {
+        this.evadedT = 0
+        this.completeSyndicateOp('legend')
+      }
       else if (this.evadedT >= 0) this.evadedT += dt
       this.pursuitT = -1
     }
@@ -11964,6 +11982,7 @@ export class GameEngine {
           const save = this.hooks.getSave()
           save.stats.heists += 1
           this.grantCash(reward)
+          this.completeSyndicateOp('heist')
           this.grantXp(520)
           this.synth.missionDone()
           const bonusTag = this.heistTierMeta.onFootBreach ? ' (+25% On-Foot Breach!)' : ''

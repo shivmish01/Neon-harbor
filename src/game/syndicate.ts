@@ -99,6 +99,22 @@ export function heistTierFor(heistsDone: number): HeistTierInfo {
   return { tier: 1, name: 'Corner Store Smash', basePay: 800, heatLabel: '★★★', nextAt: 2 }
 }
 
+export type SyndicateOpId = 'heist' | 'bounty' | 'legend'
+
+export interface SyndicateOp {
+  id: SyndicateOpId
+  title: string
+  desc: string
+  reward: number
+  done: boolean
+}
+
+export const SYNDICATE_OPS: Omit<SyndicateOp, 'done'>[] = [
+  { id: 'heist',  title: 'Vault Breaker', desc: 'Complete 1 Vault Heist',                reward: 750 },
+  { id: 'bounty', title: 'Bounty Hunter', desc: 'Take down 1 Rival Boss (car or gun)',   reward: 500 },
+  { id: 'legend', title: 'Street Legend', desc: 'Score a $200+ drift or evade Patrol',   reward: 400 },
+]
+
 export interface SyndicateSnapshot {
   entries: SyndicateEntry[]
   playerRank: number
@@ -108,12 +124,14 @@ export interface SyndicateSnapshot {
   heistTier: HeistTierInfo
   nextRival: SyndicateEntry | null
   bountiesClaimed: number
+  ops: SyndicateOp[]
 }
 
 export function buildSyndicateBoard(
   save: SaveData,
   elapsedSec: number,
   sessionBounties: number,
+  completedOps?: ReadonlySet<SyndicateOpId>,
 ): SyndicateSnapshot {
   const mins = Math.max(0, elapsedSec / 60)
   const pScore = playerSyndicateScore(save, sessionBounties)
@@ -139,6 +157,10 @@ export function buildSyndicateBoard(
   const entries: SyndicateEntry[] = raw.map((e, i) => ({ ...e, rank: i + 1 }))
   const playerIdx = entries.findIndex((e) => e.isPlayer)
   const nextRival = playerIdx > 0 ? entries[playerIdx - 1] : null
+  const ops: SyndicateOp[] = SYNDICATE_OPS.map((o) => ({
+    ...o,
+    done: completedOps ? completedOps.has(o.id) : false,
+  }))
   return {
     entries,
     playerRank: playerIdx + 1,
@@ -148,5 +170,6 @@ export function buildSyndicateBoard(
     heistTier,
     nextRival,
     bountiesClaimed: sessionBounties,
+    ops,
   }
 }

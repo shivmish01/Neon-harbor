@@ -2692,6 +2692,29 @@ export default function App() {
                 </div>
               </div>
 
+              <div className="mb-4">
+                <div className="text-[11px] uppercase tracking-widest text-slate-400 mb-2 flex justify-between">
+                  <span>Session Ops · Auto-Pay Bonuses</span>
+                  <span className="text-emerald-300 font-bold">{board.ops.filter((o) => o.done).length} / {board.ops.length} DONE</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {board.ops.map((op) => (
+                    <div
+                      key={op.id}
+                      className={`rounded-xl border p-2.5 flex flex-col justify-between ${op.done ? 'border-emerald-400/50 bg-emerald-500/15' : 'border-white/10 bg-white/5'}`}
+                    >
+                      <div>
+                        <div className="text-xs font-black text-white leading-tight">{op.title}</div>
+                        <div className="text-[10px] text-slate-300/80 mt-0.5 leading-snug">{op.desc}</div>
+                      </div>
+                      <div className={`mt-2 text-[11px] font-black tracking-wide ${op.done ? 'text-emerald-300' : 'text-amber-300'}`}>
+                        {op.done ? '✓ PAID' : `+$${op.reward}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <div className="text-[11px] uppercase tracking-widest text-slate-400 mb-2 flex justify-between">
                 <span>Live Syndicate Standings (Bots + You)</span>
                 <span>Bounties: {board.bountiesClaimed}</span>
@@ -2724,7 +2747,7 @@ export default function App() {
                 )}
               </div>
               <div className="mt-3 text-[11px] text-slate-400 text-center">
-                Ram cruising rival bosses at 48+ km/h to claim $600 Bounties · Press <span className="text-cyan-300 font-bold">L</span> anytime
+                Ram or shoot cruising rival bosses to claim $600 Bounties · Press <span className="text-cyan-300 font-bold">L</span> anytime
               </div>
             </div>
           </div>
