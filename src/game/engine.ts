@@ -10574,6 +10574,8 @@ export class GameEngine {
     this.hooks.onToast(this.camMode === 2 ? '🚗 In-car view — GPS on the dash' : this.camMode === 1 ? '📷 Camera: far' : '📷 Camera: near', 'info')
   }
 
+  private heistTierMeta = { basePay: 800, heatSpike: 2.6, onFootBreach: false }
+
   startMission(kind: 'delivery' | 'race' | 'taxi' | 'getaway' | 'heist', mods: ModId[] = [], rand: () => number = Math.random): void {
     const save = this.hooks.getSave()
     // Starting a new contract must never orphan the previous one's world props
@@ -10601,13 +10603,22 @@ export class GameEngine {
       this.mission = { kind, heat0: 3.2, name: `Getaway Contract ${save.stats.getaways + 1}`, mods, damageHits: 0 }
       this.hooks.onToast('The Patrol is onto this run — lose them and stay lost!', 'warn')
     } else if (kind === 'heist') {
-      // 🎯 HEIST — the headline set piece. Scope far away, crack on site,
-      // escape the heat spike, then fence the loot across town.
+      // 🎯 TIERED BANK & VAULT HEIST — escalates across 4 BayDay-style tiers
+      // based on completed heists (no save schema changes needed).
+      const done = save.stats.heists
+      const tier = done >= 9
+        ? { name: 'Harbor Central Bank', crack: 7.0, base: 3400, heat: 4.4 }
+        : done >= 5
+          ? { name: 'Armored Convoy Hijack', crack: 5.5, base: 2100, heat: 3.8 }
+          : done >= 2
+            ? { name: 'Dockside Vault', crack: 4.5, base: 1350, heat: 3.2 }
+            : { name: 'Corner Store Smash', crack: 3.0, base: 800, heat: 2.6 }
       const a = this.openPoint(rand, this.pos, 70)
       const b = this.openPoint(rand, a, 120)
-      const timer = Math.round((this.pos.distanceTo(a) / 9 + 34) * rush)
-      this.mission = { kind, stage: 'scope', a, b, timer, crackT: 3, name: `Harbor Heist ${save.stats.heists + 1}`, mods, damageHits: 0 }
-      this.hooks.onToast('🎯 HEIST — case the score: reach the GOLD beacon', 'good')
+      const timer = Math.round((this.pos.distanceTo(a) / 9 + 36) * rush)
+      this.mission = { kind, stage: 'scope', a, b, timer, crackT: tier.crack, name: `${tier.name} #${done + 1}`, mods, damageHits: 0 }
+      this.heistTierMeta = { basePay: tier.base, heatSpike: tier.heat, onFootBreach: false }
+      this.hooks.onToast(`💰 ${tier.name.toUpperCase()} — reach the GOLD vault beacon (crack on foot for +25% bonus!)`, 'good')
     } else {
       const cps: THREE.Vector3[] = []
       let prev = this.pos.clone()
@@ -11738,33 +11749,43 @@ export class GameEngine {
       // Moving or getting rammed stalls the progress — tension by design. ----
       if (m.stage === 'crack') {
         const d = this.pos.distanceTo(m.a)
-        if (d < 9 && this.vel.length() < 3 && !this.onFoot) {
-          m.crackT -= dt
+        const stillEnough = this.onFoot ? this.footVel.length() < 2.2 : this.vel.length() < 3
+        if (d < 9.5 && stillEnough) {
+          // Cracking on foot runs 35% faster and awards a +25% Bold Operator bonus
+          if (this.onFoot) this.heistTierMeta.onFootBreach = true
+          m.crackT -= dt * (this.onFoot ? 1.35 : 1)
+          if (Math.random() < dt * 10) {
+            this.emitPuff(m.a.x + (Math.random() - 0.5) * 2.2, 1.1 + Math.random() * 0.9, m.a.z + (Math.random() - 0.5) * 2.2, 0xffd166, 0.24, 0.28, true)
+          }
           if (m.crackT <= 0) {
             m.stage = 'escape'
-            this.heat = Math.max(this.heat, 3.2)
+            this.heat = Math.max(this.heat, this.heistTierMeta.heatSpike)
             this.synth.denied()
-            this.shake = Math.min(this.shake + 0.5, 0.9)
-            this.hooks.onToast('🚨 VAULT CRACKED — silent alarm tripped! LOSE THE PATROL!', 'warn')
+            this.shake = Math.min(this.shake + 0.55, 0.95)
+            for (let i = 0; i < 10; i++) {
+              this.emitPuff(m.a.x + (Math.random() - 0.5) * 3, 1 + Math.random() * 1.5, m.a.z + (Math.random() - 0.5) * 3, i % 2 === 0 ? 0xfacc15 : 0x22d3ee, 0.36, 0.42, true)
+            }
+            this.hooks.onToast('🚨 VAULT BREACHED — loot secured! Lose the Patrol to fence the haul!', 'warn')
           }
         }
         return
       }
-      if (this.pos.distanceTo(target) < 7.5) {
+      if (this.pos.distanceTo(target) < 8) {
         if (m.stage === 'scope') {
           m.stage = 'crack'
           this.synth.checkpoint()
-          this.hooks.onToast('🎯 Score marked — STOP inside the ring and hold still to crack it', 'info')
+          this.hooks.onToast('💰 Vault located — hold inside the ring (or step out on foot for +25% bonus) to crack it!', 'info')
         } else {
-          // ---- DROP: fenced. The big pay — base scales with the distance
-          // hauled and the seconds left; peak-heat and cred multipliers apply.
-          const reward = this.payContract(Math.round(650 + m.a.distanceTo(m.b) * 1.1 + m.timer * 6))
+          const footMul = this.heistTierMeta.onFootBreach ? 1.25 : 1
+          const raw = Math.round((this.heistTierMeta.basePay + m.a.distanceTo(m.b) * 1.25 + m.timer * 7) * footMul)
+          const reward = this.payContract(raw)
           const save = this.hooks.getSave()
           save.stats.heists += 1
           this.grantCash(reward)
-          this.grantXp(450)
+          this.grantXp(520)
           this.synth.missionDone()
-          this.hooks.onToast(`🎯 Heist complete — the fence pays full weight. NIGHTHAWK legend grows.`, 'good')
+          const bonusTag = this.heistTierMeta.onFootBreach ? ' (+25% On-Foot Breach!)' : ''
+          this.hooks.onToast(`💰 Heist fenced for $${reward.toLocaleString()}${bonusTag}!`, 'good')
           this.bridgeMissionDone(m.name, reward)
           this.shiftOnMissionDone(m)
           this.clearMission()
