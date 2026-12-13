@@ -9495,7 +9495,7 @@ export class GameEngine {
     const h = m0.h
     const s = h > 0.01 ? 1.78 / h : 1
     obj.scale.setScalar(s)
-    obj.position.y = -m0.minY * s
+    obj.position.y = -m0.minY * s + 0.04
     this.footHeroObj = obj
     this.footBaseScale = s
     this.footBaseY = obj.position.y
@@ -9562,48 +9562,12 @@ export class GameEngine {
         m.material = mat
       })
     }
-    // Tactical heist-runner gear mounted in world-normalized meters on inner obj
-    // (compensates for armature scale `s` so pack & holster fit every rig cleanly)
-    const invS = s > 1e-4 ? 1 / s : 1
-    const gear = new THREE.Group()
-    gear.scale.setScalar(invS)
-    gear.position.y = -this.footBaseY * invS
-    const nylonMat = new THREE.MeshStandardMaterial({ color: 0x161b26, roughness: 0.72, metalness: 0.14 })
-    const strapMat = new THREE.MeshStandardMaterial({ color: 0x0d1017, roughness: 0.82, metalness: 0.12 })
-    const metalClipMat = new THREE.MeshStandardMaterial({ color: 0x9aa6ba, roughness: 0.25, metalness: 0.9 })
-    const trimAccentMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0f5f72, emissiveIntensity: 0.65, roughness: 0.35 })
-    // Sleek heist sling pack on the upper back (iconic silhouette from chase cam)
-    const packMain = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.15), nylonMat)
-    packMain.position.set(0, 1.24, -0.17)
-    const packPocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.05), strapMat)
-    packPocket.position.set(0, 1.15, -0.25)
-    const packZip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.018, 0.02), metalClipMat)
-    packZip.position.set(0, 1.26, -0.255)
-    const packTrim = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.022, 0.02), trimAccentMat)
-    packTrim.position.set(0, 1.4, -0.245)
-    // Diagonal tactical sling strap + buckle across torso
-    const slingL = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.46, 0.24), strapMat)
-    slingL.position.set(-0.12, 1.26, -0.04)
-    const slingR = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.46, 0.24), strapMat)
-    slingR.position.set(0.12, 1.26, -0.04)
-    // Hip holster + compact tactical sidearm on right hip
-    const holster = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 0.12), strapMat)
-    holster.position.set(0.21, 0.86, 0.02)
-    const pistolGrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 0.055), metalClipMat)
-    pistolGrip.position.set(0.22, 0.94, 0.0)
-    pistolGrip.rotation.x = -0.35
-    gear.add(packMain, packPocket, packZip, packTrim, slingL, slingR, holster, pistolGrip)
-    obj.add(gear)
-
     const wrap = new THREE.Group()
     wrap.add(obj)
-    // Hero key + rim lights mounted on wrap (real-world meter offsets regardless of rig scale)
-    const footKey = new THREE.PointLight(0xdce8ff, 1.15, 7.5, 1.6)
-    footKey.position.set(0.7, 2.5, 1.1)
+    // Subtle neutral fill light so hero stays crisp without neon washout while running
+    const footKey = new THREE.PointLight(0xfff4e6, 0.45, 6.0, 1.8)
+    footKey.position.set(0.5, 2.4, 0.9)
     wrap.add(footKey)
-    const footRim = new THREE.PointLight(0x22d3ee, 1.0, 5.5, 1.8)
-    footRim.position.set(-0.8, 1.8, -1.1)
-    wrap.add(footRim)
     this.scene.add(wrap)
     this.footMesh = wrap
     this.footMixer = new THREE.AnimationMixer(obj)
@@ -9633,6 +9597,13 @@ export class GameEngine {
   }
 
   /** Bail out of the car and hit the pavement (GTA-style F). */
+  /** Ground surface height for the on-foot hero: raised sidewalks sit at 0.14m,
+      beach sand sits at 0.06m, and asphalt roads sit at 0m. */
+  private footGroundY(x: number, z: number): number {
+    if (Math.abs(x) > HALF + 5 || Math.abs(z) > HALF + 5) return 0.06
+    return this.isOnRoad(x, z) ? 0.02 : 0.15
+  }
+
   exitCar(): void {
     if (this.onFoot || this.attract || this.paused || this.wrecked || this.busted || this.photoMode) return
     if (!this.hooks.getSave().tutorialDone || this.onboardingActive) { this.hooks.onToast('Finish your First Night before hitting the streets on foot', 'info'); return }
@@ -9650,7 +9621,7 @@ export class GameEngine {
     if (!this.footMesh) return
     const side = new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading))
     this.footMesh.position.copy(this.pos).addScaledVector(side, -1.6)
-    this.footMesh.position.y = 0
+    this.footMesh.position.y = this.footGroundY(this.footMesh.position.x, this.footMesh.position.z)
     this.footMesh.rotation.y = this.heading
     this.footMesh.visible = true
     // Your own car becomes solid the moment you step out. Axis-aligned box that
@@ -10147,16 +10118,20 @@ export class GameEngine {
       this.synth.jump()
     }
     this.jumpHeld = jumpNow
+    const groundY = this.footGroundY(mesh.position.x, mesh.position.z)
     if (!this.footGrounded) {
       this.footVy -= 22 * dt
       mesh.position.y += this.footVy * dt
-      if (mesh.position.y <= 0) {
+      if (mesh.position.y <= groundY) {
         const impact = Math.min(1, Math.abs(this.footVy) / 11)
         this.footSquash = -0.16 * impact // knee-bend landing compression
-        mesh.position.y = 0
+        mesh.position.y = groundY
         this.footVy = 0
         this.footGrounded = true
       }
+    } else {
+      // Smoothly step up/down onto raised sidewalks (0.14m) so feet never sink into the slab
+      mesh.position.y += (groundY - mesh.position.y) * Math.min(1, dt * 18)
     }
     // Face the way we walk (and track turn rate for banking roll)
     const sp = this.footVel.length()
@@ -12528,17 +12503,19 @@ export class GameEngine {
       this.camera.updateProjectionMatrix()
       return
     }
-    // On foot: tight over-shoulder follow, GTA-style
+    // On foot: steady over-shoulder follow with toned-down bloom so running stays sharp
     if (this.onFoot) {
+      this.bloomPass.strength = 0.14
       const fp = this.footMesh?.position ?? this.pos
       const back = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
-      const target = fp.clone().addScaledVector(back, -5.2).add(new THREE.Vector3(0, 2.8, 0))
-      this.camera.position.lerp(target, 1 - Math.exp(-dt * 6))
-      this.camera.lookAt(fp.x, fp.y + 1.45, fp.z)
-      this.camera.fov += (60 - this.camera.fov) * Math.min(dt * 4, 1)
+      const target = fp.clone().addScaledVector(back, -5.6).add(new THREE.Vector3(0, 3.25, 0))
+      this.camera.position.lerp(target, 1 - Math.exp(-dt * 10))
+      this.camera.lookAt(fp.x, fp.y + 1.5, fp.z)
+      this.camera.fov += (58 - this.camera.fov) * Math.min(dt * 5, 1)
       this.camera.updateProjectionMatrix()
       return
     }
+    this.bloomPass.strength = 0.32
     const sp = this.vel.length()
     const dir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
     // cockpit hides the car body so it never blocks the windshield
