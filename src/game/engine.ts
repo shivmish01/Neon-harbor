@@ -8384,13 +8384,32 @@ export class GameEngine {
     }
 
     // Brake / boost light feedback
-    this.taillightMat.color.setHex((effThr !== null ? effThr < -0.12 : down) && !frozen ? 0xff5566 : 0x9e1f30)
+    const isBraking = (effThr !== null ? effThr < -0.12 : down) && !frozen
+    const sinH = Math.sin(this.heading)
+    const cosH = Math.cos(this.heading)
+    const fwdSpd = this.vel.x * sinH + this.vel.z * cosH
+    const hardBrake = isBraking && fwdSpd > 10
+    this.taillightMat.color.setHex(hardBrake ? 0xff1f44 : isBraking ? 0xff5566 : 0x9e1f30)
     this.flameL.visible = this.boosting
     this.flameR.visible = this.boosting
     if (this.boosting) {
       const f = 0.8 + Math.random() * 0.6
       this.flameL.scale.set(1, f, 1)
       this.flameR.scale.set(1, 0.8 + Math.random() * 0.6, 1)
+      if (this.grounded && Math.random() < 0.35) {
+        const side = Math.random() < 0.5 ? -0.58 : 0.58
+        const ex = this.pos.x - sinH * 2.45 + cosH * side
+        const ez = this.pos.z - cosH * 2.45 - sinH * side
+        this.emitPuff(
+          ex,
+          this.pos.y + 0.36,
+          ez,
+          Math.random() < 0.65 ? 0x38bdf8 : 0xffb703,
+          0.24 + Math.random() * 0.14,
+          0.16,
+          true
+        )
+      }
     }
 
     // Gravity / jumps — hit a ramp fast (especially on nitro) and you can
