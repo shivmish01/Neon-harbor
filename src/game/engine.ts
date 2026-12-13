@@ -12994,29 +12994,62 @@ export class GameEngine {
 
   private spawnCruisers(): void {
     const rand = seededRand(60613)
+    // Modern city police interceptors: realistic black-and-white Grab3D sedan
+    // with steel push bumper, crisp white door panels, and low-profile LED bar
+    // (replaces the boxy futuristic sci-fi cruiser look).
+    const policeModel = this.assets.cars['bavaria'] ? 'bavaria' : this.assets.cars['autobahn'] ? 'autobahn' : 'police'
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x161920, roughness: 0.42, metalness: 0.75 })
+    const liveryWhite = new THREE.MeshStandardMaterial({ color: 0xeaf0f6, roughness: 0.28, metalness: 0.18 })
+    const headLensMat = new THREE.MeshBasicMaterial({ color: 0xf4f8ff })
+    const tailLensMat = new THREE.MeshBasicMaterial({ color: 0xe6293b })
     for (let k = 0; k < 3; k++) {
       const g = new THREE.Group()
-      const body = cloneCar(this.assets, 'police')
+      const body = cloneCar(this.assets, policeModel, 0x12161f)
       const bb = new THREE.Box3().setFromObject(body)
       const len = bb.max.z - bb.min.z
-      const s = len > 0.01 ? 4.6 / len : 1
+      const wid = bb.max.x - bb.min.x
+      const s = len > 0.01 ? 4.65 / len : 1
       body.scale.setScalar(s)
       body.position.y = -bb.min.y * s
       g.add(body)
-      const roofY = bb.max.y * s
-      const black = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.5, metalness: 0.6 })
-      // Light bar
-      const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.1, 0.4), black)
-      barBase.position.set(0, roofY + 0.05, -0.15)
-      const barL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.16, 0.36), new THREE.MeshBasicMaterial({ color: 0xff2233 }))
-      barL.position.set(-0.33, roofY + 0.18, -0.15)
-      const barR = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.16, 0.36), new THREE.MeshBasicMaterial({ color: 0x2244ff }))
-      barR.position.set(0.33, roofY + 0.18, -0.15)
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 0.06), new THREE.MeshBasicMaterial({ color: 0xeaf4ff }))
-      hl.position.set(0, 0.52, bb.max.z * s + 0.03)
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 0.06), new THREE.MeshBasicMaterial({ color: 0xff3344 }))
-      tl.position.set(0, 0.52, bb.min.z * s - 0.03)
-      g.add(barBase, barL, barR, hl, tl)
+      const roofY = (bb.max.y - bb.min.y) * s
+      const halfW = (wid * s) / 2
+      const frontZ = bb.max.z * s
+      const rearZ = bb.min.z * s
+      // Classic black-and-white patrol livery: crisp white side door stripes + roof cap
+      const doorW = Math.max(1.5, len * s * 0.36)
+      const doorL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.42, doorW), liveryWhite)
+      doorL.position.set(-halfW + 0.01, roofY * 0.46, -0.05)
+      const doorR = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.42, doorW), liveryWhite)
+      doorR.position.set(halfW - 0.01, roofY * 0.46, -0.05)
+      // Heavy-duty steel front push-bumper (pit-maneuver bullbar)
+      const bullMain = new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.12, 0.12, 0.16), steelMat)
+      bullMain.position.set(0, 0.42, frontZ + 0.08)
+      const bullTop = new THREE.Mesh(new THREE.BoxGeometry(halfW * 0.96, 0.08, 0.12), steelMat)
+      bullTop.position.set(0, 0.66, frontZ + 0.06)
+      const bullPostL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.38, 0.16), steelMat)
+      bullPostL.position.set(-halfW * 0.44, 0.5, frontZ + 0.07)
+      const bullPostR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.38, 0.16), steelMat)
+      bullPostR.position.set(halfW * 0.44, 0.5, frontZ + 0.07)
+      // Sleek low-profile modern LED roof lightbar (no oversized neon blocks)
+      const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.06, 0.24), steelMat)
+      barBase.position.set(0, roofY + 0.02, -0.14)
+      const barCenter = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.09, 0.22), liveryWhite)
+      barCenter.position.set(0, roofY + 0.08, -0.14)
+      const barL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.22), new THREE.MeshBasicMaterial({ color: 0xff2233 }))
+      barL.position.set(-0.34, roofY + 0.08, -0.14)
+      const barR = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.22), new THREE.MeshBasicMaterial({ color: 0x2266ff }))
+      barR.position.set(0.34, roofY + 0.08, -0.14)
+      // Realistic twin projector headlamps & dual taillamp lenses (not full-width sci-fi bars)
+      const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.13, 0.05), headLensMat)
+      hlL.position.set(-halfW * 0.64, 0.56, frontZ + 0.01)
+      const hlR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.13, 0.05), headLensMat)
+      hlR.position.set(halfW * 0.64, 0.56, frontZ + 0.01)
+      const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.05), tailLensMat)
+      tlL.position.set(-halfW * 0.64, 0.58, rearZ - 0.01)
+      const tlR = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.05), tailLensMat)
+      tlR.position.set(halfW * 0.64, 0.58, rearZ - 0.01)
+      g.add(doorL, doorR, bullMain, bullTop, bullPostL, bullPostR, barBase, barCenter, barL, barR, hlL, hlR, tlL, tlR)
       const axis: 'x' | 'z' = rand() > 0.5 ? 'x' : 'z'
       const laneIdx = Math.floor(rand() * (N + 1))
       const lane = -HALF + ROAD / 2 + laneIdx * CELL - 2.6

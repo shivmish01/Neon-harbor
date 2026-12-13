@@ -495,15 +495,11 @@ const TRIM_RE = /_trim_charcoal_x(\.\d+)?$/
     showroom renders cars EXACTLY the way the game paints them. */
 export function nightPaint(m: THREE.Material, tintColor: THREE.Color | null): THREE.Material {
   const name = m.name || ''
-  // Clearcoat paint: keep the sculpted normal/metal-rough detail maps, drop the
-  // colored albedo (it would fight the tint) and lay the skin hue under a
-  // glossy clearcoat — the Asphalt-style paint stack.
+  // Clearcoat paint: keep sculpted normal/metal-rough detail maps, drop colored
+  // albedo (it fights the tint) and lay the skin hue under a crisp automotive clearcoat.
   if (tintColor && (BODY_PAINT_RE.test(name) || PANEL_PAINT_RE.test(name))) {
     const src = m as THREE.MeshStandardMaterial
-    const shade = PANEL_PAINT_RE.test(name) ? 0.55 : 1
-    // Light paints (alpine white, pearl) blow out under env reflections +
-    // emissive lift and render as unpainted clay — dial their self-light and
-    // sheen down and drop the albedo a touch so the body keeps its shading.
+    const shade = PANEL_PAINT_RE.test(name) ? 0.62 : 1
     const lum = 0.2126 * tintColor.r + 0.7152 * tintColor.g + 0.0722 * tintColor.b
     const light = lum > 0.72
     return new THREE.MeshPhysicalMaterial({
@@ -511,73 +507,69 @@ export function nightPaint(m: THREE.Material, tintColor: THREE.Color | null): TH
       normalMap: src.normalMap ?? null,
       roughnessMap: src.roughnessMap ?? null,
       metalnessMap: src.metalnessMap ?? null,
-      color: tintColor.clone().multiplyScalar(shade * (light ? 0.58 : 1)),
-      metalness: light ? 0.85 : 1.0,
-      roughness: light ? 0.55 : 0.5,
+      color: tintColor.clone().multiplyScalar(shade * (light ? 0.68 : 1.05)),
+      metalness: light ? 0.72 : 0.88,
+      roughness: light ? 0.34 : 0.24,
       clearcoat: 1.0,
-      clearcoatRoughness: light ? 0.18 : 0.08,
+      clearcoatRoughness: light ? 0.1 : 0.04,
       emissive: tintColor.clone().multiplyScalar(shade),
-      emissiveIntensity: light ? 0.1 : 0.3,
-      envMapIntensity: light ? 0.7 : 1.4,
+      emissiveIntensity: light ? 0.08 : 0.22,
+      envMapIntensity: light ? 0.95 : 1.75,
     })
   }
   if (CHROME_RE.test(name)) {
     const c = (m as THREE.MeshStandardMaterial).clone()
+    c.color.setHex(0xdce3ee)
     c.metalness = 1.0
-    c.roughness = 0.14
-    c.envMapIntensity = 1.8
+    c.roughness = 0.09
+    c.envMapIntensity = 2.1
     return c
   }
-  // Window glass: the Grab3D source ships glass as a bright metal — that reads
-  // as milk at night and hides the driver. Real night glass is near-black,
-  // glossy and barely there; reflections come from the env map, not albedo.
+  // Smoked automotive glass: crisp dark reflections while keeping the seated driver readable
   if (GLASS_RE.test(name)) {
     return new THREE.MeshPhysicalMaterial({
       name,
-      color: 0x0d141f,
+      color: 0x090f18,
       transparent: true,
-      opacity: 0.32,
-      metalness: 0,
-      roughness: 0.06,
-      envMapIntensity: 1.5,
+      opacity: 0.36,
+      metalness: 0.1,
+      roughness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.85,
       depthWrite: false,
     })
   }
   if (TIRE_RE.test(name)) {
-    return new THREE.MeshStandardMaterial({ name, color: 0x0b0d11, metalness: 0.05, roughness: 0.92 })
+    return new THREE.MeshStandardMaterial({ name, color: 0x0a0c10, metalness: 0.04, roughness: 0.88 })
   }
   if (RIM_RE.test(name)) {
-    return new THREE.MeshStandardMaterial({ name, color: 0x757e8f, metalness: 1.0, roughness: 0.24, envMapIntensity: 1.7 })
+    return new THREE.MeshStandardMaterial({ name, color: 0x9aa4b5, metalness: 0.95, roughness: 0.18, envMapIntensity: 1.95 })
   }
   if (TRIM_RE.test(name)) {
-    return new THREE.MeshStandardMaterial({ name, color: 0x14171d, metalness: 0.3, roughness: 0.6 })
+    return new THREE.MeshStandardMaterial({ name, color: 0x12151c, metalness: 0.35, roughness: 0.52 })
   }
   const c = (m as THREE.MeshStandardMaterial).clone()
   if (tintColor) {
     c.color.multiply(tintColor)
-    // Palette-textured paint (Kenney kit): multiply-tint goes muddy after dark,
-    // so re-light the car with a LUMINANCE copy of its texture as the emissive
-    // map — the night glow carries the pure skin hue (shading from texel
-    // brightness), instead of hue × texture color (= brown sludge).
     if (c.map) {
       c.emissiveMap = grayscaleMap(c.map)
       c.emissive.copy(tintColor)
-      c.emissiveIntensity = 0.7
+      c.emissiveIntensity = 0.52
     } else {
-      // pure skin hue as self-light — never the multiplied (muddy) color
       c.emissive.copy(tintColor)
-      c.emissiveIntensity = 0.5
+      c.emissiveIntensity = 0.36
     }
-    c.roughness = Math.min(c.roughness, 0.38)
-    c.metalness = Math.max(c.metalness, 0.45)
+    c.roughness = Math.min(c.roughness, 0.28)
+    c.metalness = Math.max(c.metalness, 0.55)
   } else {
-    // baked palettes (taxi/police): gentle self-lift so they don't vanish
+    // baked palettes (taxi/police): crisp automotive sheen
     const lum = 0.2126 * c.color.r + 0.7152 * c.color.g + 0.0722 * c.color.b
     if (lum > 0.06) {
       c.emissive.copy(c.color)
-      c.emissiveIntensity = 0.16
-      c.roughness = Math.min(c.roughness, 0.38)
-      c.metalness = Math.max(c.metalness, 0.45)
+      c.emissiveIntensity = 0.14
+      c.roughness = Math.min(c.roughness, 0.3)
+      c.metalness = Math.max(c.metalness, 0.5)
     }
   }
   return c
