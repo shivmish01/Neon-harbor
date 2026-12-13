@@ -22,7 +22,7 @@ import CarShowroom from './components/CarShowroom'
 import { getSkin } from './game/content'
 
 type Screen = 'boot' | 'menu' | 'game'
-type Overlay = null | 'shop' | 'jobs' | 'pause' | 'help' | 'progress' | 'map' | 'settings' | 'phone'
+type Overlay = null | 'shop' | 'jobs' | 'pause' | 'help' | 'progress' | 'map' | 'settings' | 'phone' | 'syndicate'
 
 interface Toast {
   id: number
@@ -735,7 +735,18 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (screenRef.current !== 'game') return
-      setOverlay((o) => (o === 'map' || o === 'settings' || o === 'phone' ? null : o === null ? 'pause' : o === 'pause' ? null : o))
+      setOverlay((o) => (o === 'map' || o === 'settings' || o === 'phone' || o === 'syndicate' ? null : o === null ? 'pause' : o === 'pause' ? null : o))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // L toggles the .io Syndicate Bot Leaderboard & Vault Heist board (desktop)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'l' && e.key !== 'L') return
+      if (screenRef.current !== 'game') return
+      setOverlay((o) => (o === null ? 'syndicate' : o === 'syndicate' ? null : o))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2420,6 +2431,7 @@ export default function App() {
           <h2 className="text-4xl font-black text-white tracking-[0.3em] mb-8 shrink-0">PAUSED</h2>
           <div className="flex flex-col gap-3 w-64 shrink-0 menu-col" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => setOverlay(null)} className="menu-btn menu-btn-primary btn-attend">RESUME</button>
+            <button onClick={() => setOverlay('syndicate')} className="menu-btn border-cyan-400/60 text-cyan-200">👑 SYNDICATE &amp; HEISTS (L)</button>
             <button onClick={() => { setProgressTab('districts'); setOverlay('progress') }} className="menu-btn border-amber-400/60 text-amber-200">⚔️ DISTRICTS &amp; CREWS</button>
             <button onClick={() => setOverlay('shop')} className="menu-btn">GARAGE SHOP</button>
             <button onClick={() => setOverlay('help')} className="menu-btn">HOW TO PLAY</button>
@@ -2633,6 +2645,92 @@ export default function App() {
           Tap the minimap (or the map icon) to expand. Touch: a large RIGHT-side
           panel — the game keeps running behind it and the map redraws live, so
           you can navigate while driving. Desktop: fullscreen modal (pauses). */}
+      {overlay === 'syndicate' && screen === 'game' && (() => {
+        const board = engineRef.current?.getSyndicateBoard()
+        if (!board) return null
+        const top10 = board.entries.slice(0, 10)
+        const playerInTop10 = top10.some((e) => e.isPlayer)
+        const playerRow = board.entries.find((e) => e.isPlayer)
+        return (
+          <div
+            className="absolute inset-0 z-40 bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+            onClick={() => setOverlay(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl border border-cyan-400/35 bg-slate-950/95 p-5 text-white shadow-2xl max-h-[88vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div>
+                  <div className="text-[11px] uppercase tracking-[0.22em] text-cyan-300/80">Harbor Most Wanted · AI Bot Syndicate</div>
+                  <h3 className="text-2xl font-black tracking-wider">RANK #{board.playerRank} <span className="text-sm font-bold text-slate-400">/ {board.totalCount}</span></h3>
+                </div>
+                <button onClick={() => setOverlay(null)} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold tracking-wider">CLOSE</button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 mb-4">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                  <div className="text-[10px] uppercase tracking-widest text-slate-400">Syndicate Rank</div>
+                  <div className="text-lg font-black mt-0.5" style={{ color: board.rankInfo.badgeColor }}>{board.rankInfo.title}</div>
+                  <div className="text-xs text-cyan-300 mt-0.5">+{board.rankInfo.payoutBonusPct}% Contract Payout Perk</div>
+                </div>
+                <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-widest text-amber-300/90">Tier {board.heistTier.tier} Vault Heist</div>
+                    <div className="text-sm font-black text-white mt-0.5">{board.heistTier.name}</div>
+                    <div className="text-[11px] text-amber-200/80">${board.heistTier.basePay.toLocaleString()} base · {board.heistTier.heatLabel}</div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      engineRef.current?.startMission('heist')
+                      setOverlay(null)
+                    }}
+                    className="mt-2 w-full py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs tracking-wider"
+                  >
+                    LAUNCH HEIST
+                  </button>
+                </div>
+              </div>
+
+              <div className="text-[11px] uppercase tracking-widest text-slate-400 mb-2 flex justify-between">
+                <span>Live Syndicate Standings (Bots + You)</span>
+                <span>Bounties: {board.bountiesClaimed}</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {top10.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`flex items-center justify-between px-3 py-1.5 rounded-lg text-xs ${entry.isPlayer ? 'bg-cyan-500/20 border border-cyan-400/60 font-bold' : 'bg-white/5 border border-white/5'}`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-6 text-slate-400 font-mono">#{entry.rank}</span>
+                      <span className="w-2 h-2 rounded-full" style={{ background: entry.color }} />
+                      <span className="text-white">{entry.handle}</span>
+                      <span className="text-[10px] text-slate-400 uppercase">{entry.crew}</span>
+                    </div>
+                    <span className="font-mono text-cyan-200">${entry.score.toLocaleString()}</span>
+                  </div>
+                ))}
+                {!playerInTop10 && playerRow && (
+                  <div className="flex items-center justify-between px-3 py-1.5 rounded-lg text-xs bg-cyan-500/20 border border-cyan-400/60 font-bold mt-1">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-6 text-cyan-300 font-mono">#{playerRow.rank}</span>
+                      <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                      <span className="text-white">{playerRow.handle}</span>
+                      <span className="text-[10px] text-cyan-200 uppercase">{playerRow.crew}</span>
+                    </div>
+                    <span className="font-mono text-cyan-200">${playerRow.score.toLocaleString()}</span>
+                  </div>
+                )}
+              </div>
+              <div className="mt-3 text-[11px] text-slate-400 text-center">
+                Ram cruising rival bosses at 48+ km/h to claim $600 Bounties · Press <span className="text-cyan-300 font-bold">L</span> anytime
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
       {overlay === 'map' && screen === 'game' && (
         isTouch ? (
           <div className="absolute inset-0 z-40 pointer-events-none">

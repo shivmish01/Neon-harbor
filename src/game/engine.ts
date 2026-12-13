@@ -17,6 +17,7 @@ import { CREWS, CREW_STEPS, HOME_TURF_BONUS, crewFor, crewRep, districtOwned, di
 import { grantXp, xpForLevel, type SaveData, type ShiftGoal, dailyKey, weekKey } from './save'
 import { Synth } from './audio'
 import { cloneCar, cloneCharacter, cloneHero, charMeasure, CITY_BY_KIND, type GameAssets } from './assets'
+import { buildSyndicateBoard, playerSyndicateScore, syndicateRankFor, type SyndicateSnapshot } from './syndicate'
 import type { GameBridge, BridgeEvent } from '../bridge/GameBridge'
 
 // ---------- Public types shared with the React UI ----------
@@ -6910,6 +6911,13 @@ export class GameEngine {
     }
   }
 
+  private syndicateBounties = 0
+
+  /** Live .io-style Syndicate Leaderboard (16 AI bots + player), rank perks & heist tier. */
+  getSyndicateBoard(): SyndicateSnapshot {
+    return buildSyndicateBoard(this.hooks.getSave(), this.time, this.syndicateBounties)
+  }
+
   private updateRivals(dt: number): void {
     const active = this.lastZoneId === 'harbor'
     let nearest: Rival | null = null
@@ -6974,6 +6982,25 @@ export class GameEngine {
           r.dir = (r.dir * -1) as 1 | -1
           r.heading = r.axis === 'x' ? (r.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (r.dir > 0 ? 0 : Math.PI)
           r.mesh.rotation.y = r.heading
+        }
+      }
+      // High-speed Rival Bot Bounty takedown (ram a cruising rival at 48+ km/h)
+      if (r.state === 'cruise' && !this.onFoot && !this.attract && this.vel.length() * 3.6 > 48) {
+        const hitD = Math.hypot(this.pos.x - p.x, this.pos.z - p.z)
+        if (hitD < 4.5) {
+          r.state = 'cooldown'
+          r.cooldownUntil = this.time + 45
+          this.syndicateBounties += 1
+          const bounty = 600
+          this.grantCash(bounty)
+          this.grantXp(120)
+          this.synth.pickup()
+          this.shake = Math.min(this.shake + 0.45, 0.9)
+          for (let i = 0; i < 8; i++) {
+            this.emitPuff(p.x + (Math.random() - 0.5) * 2.4, 0.8 + Math.random(), p.z + (Math.random() - 0.5) * 2.4, i % 2 === 0 ? 0xfacc15 : 0x22d3ee, 0.34, 0.38, true)
+          }
+          const snap = this.getSyndicateBoard()
+          this.hooks.onToast(`🎯 BOUNTY CLAIMED — ${r.name} taken down! +$${bounty} · Syndicate #${snap.playerRank}`, 'good')
         }
       }
       // Name tag floats and fades with distance
@@ -11655,6 +11682,12 @@ export class GameEngine {
       }
     }
     let modMult = 1
+    // Syndicate Rank perk (+5%..+25% payout bonus as you climb the .io bot leaderboard)
+    const synRank = syndicateRankFor(playerSyndicateScore(this.hooks.getSave(), this.syndicateBounties))
+    if (synRank.payoutBonusPct > 0) {
+      modMult += synRank.payoutBonusPct / 100
+      parts.push(`👑${synRank.title} +${synRank.payoutBonusPct}%`)
+    }
     // Home Turf: contracts finished inside a district you took from its crew
     const here = districtAt(this.pos.x, this.pos.z)
     const homeTurf = !!here && districtOwned(this.hooks.getSave().crews, here.id)
