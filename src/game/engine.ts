@@ -8445,19 +8445,27 @@ export class GameEngine {
       }
     }
 
-    // Drift scoring + tire smoke
+    // Drift scoring + tire smoke + persistent rear-wheel rubber skidmarks
     const spNow = this.vel.length()
     if (!frozen && handbrake && spNow > 9 && Math.abs((left ? 1 : 0) - (right ? 1 : 0)) > 0) {
       this.drifting = true
       this.driftScore += spNow * dt * 2.4
-      if (Math.random() < 0.65 && this.grounded) {
-        const side = new THREE.Vector3(dir.z, 0, -dir.x)
-        this.emitPuff(
-          this.pos.x - dir.x * 1.7 + side.x * (Math.random() - 0.5) * 1.6,
-          0.35,
-          this.pos.z - dir.z * 1.7 + side.z * (Math.random() - 0.5) * 1.6,
-          0x8a94a8, 0.9 + Math.random() * 0.5, 0.65, false
-        )
+      if (this.grounded) {
+        const sideX = dir.z
+        const sideZ = -dir.x
+        const rx = this.pos.x - dir.x * 1.45
+        const rz = this.pos.z - dir.z * 1.45
+        const trackW = Math.max(0.68, this.carDims.halfW * 0.82)
+        this.stampSkid(rx - sideX * trackW, this.pos.y + 0.028, rz - sideZ * trackW, this.heading)
+        this.stampSkid(rx + sideX * trackW, this.pos.y + 0.028, rz + sideZ * trackW, this.heading)
+        if (Math.random() < 0.65) {
+          this.emitPuff(
+            rx + sideX * (Math.random() - 0.5) * 1.6,
+            0.35,
+            rz + sideZ * (Math.random() - 0.5) * 1.6,
+            0x8a94a8, 0.9 + Math.random() * 0.5, 0.65, false
+          )
+        }
       }
     } else if (this.drifting) {
       this.drifting = false
@@ -8964,6 +8972,38 @@ export class GameEngine {
   private footBank = 0
   private footSquash = 0
   private footIdlePhase = 0
+  private footDodgeT = 0
+  private footDodgeCd = 0
+  private footDodgeDir = new THREE.Vector3()
+  private dodgeHeld = false
+  // Ring-buffered persistent drift tire skidmarks (1 draw call, zero GC)
+  private skidMesh: THREE.InstancedMesh | null = null
+  private skidIdx = 0
+  private skidM4 = new THREE.Matrix4()
+  private skidPos = new THREE.Vector3()
+  private skidQuat = new THREE.Quaternion()
+  private skidScl = new THREE.Vector3(1, 1, 1)
+  private skidEuler = new THREE.Euler()
+  private stampSkid(x: number, y: number, z: number, heading: number): void {
+    if (!this.skidMesh) {
+      const g = new THREE.PlaneGeometry(0.26, 0.92)
+      g.rotateX(-Math.PI / 2)
+      const m = new THREE.MeshBasicMaterial({ color: 0x0b0d12, transparent: true, opacity: 0.42, depthWrite: false })
+      this.skidMesh = new THREE.InstancedMesh(g, m, 220)
+      this.skidMesh.frustumCulled = false
+      this.skidM4.makeScale(0, 0, 0)
+      for (let i = 0; i < 220; i++) this.skidMesh.setMatrixAt(i, this.skidM4)
+      this.skidMesh.instanceMatrix.needsUpdate = true
+      this.scene.add(this.skidMesh)
+    }
+    this.skidPos.set(x, y, z)
+    this.skidEuler.set(0, heading, 0)
+    this.skidQuat.setFromEuler(this.skidEuler)
+    this.skidM4.compose(this.skidPos, this.skidQuat, this.skidScl)
+    this.skidMesh.setMatrixAt(this.skidIdx, this.skidM4)
+    this.skidIdx = (this.skidIdx + 1) % 220
+    this.skidMesh.instanceMatrix.needsUpdate = true
+  }
 
   /** Build the on-foot player character: a realistic adult hero (Quaternius
       'Man' rig — proper grown-up proportions) when his pack loaded, the
@@ -9563,9 +9603,26 @@ export class GameEngine {
     if (moving) wish.normalize()
     // RUN by default — GTA-style. SHIFT is a full sprint; on touch, half-tilt
     // the stick for a walk, full tilt to sprint (stick-to-run).
+    // Tactical combat dodge-roll (Q key): snappy forward burst + tuck
+    this.footDodgeCd = Math.max(0, this.footDodgeCd - dt)
+    const dodgeNow = this.keys.has('q')
+    if (dodgeNow && !this.dodgeHeld && this.footGrounded && this.footDodgeCd <= 0) {
+      this.footDodgeT = 0.34
+      this.footDodgeCd = 0.95
+      if (moving) this.footDodgeDir.copy(wish)
+      else this.footDodgeDir.set(Math.sin(mesh.rotation.y), 0, Math.cos(mesh.rotation.y))
+      this.footSquash = -0.22
+      this.emitPuff(mesh.position.x, 0.25, mesh.position.z, 0x94a3b8, 0.55, 0.35, false)
+    }
+    this.dodgeHeld = dodgeNow
     const analogMag = analog ? Math.min(1, Math.hypot(fwd, str)) : 1
     const speed = (sprint ? 8.4 : 6.4) * (analog ? Math.max(0.35, analogMag) : 1)
-    this.footVel.lerp(wish.multiplyScalar(moving ? speed : 0), Math.min(dt * 8, 1))
+    if (this.footDodgeT > 0) {
+      this.footDodgeT = Math.max(0, this.footDodgeT - dt)
+      this.footVel.copy(this.footDodgeDir).multiplyScalar(12.2)
+    } else {
+      this.footVel.lerp(wish.multiplyScalar(moving ? speed : 0), Math.min(dt * 8, 1))
+    }
     mesh.position.addScaledVector(this.footVel, dt)
     // Jump (SPACE / ⤴ touch button) — a real street hop, GTA/BayDay style.
     // Edge-triggered so a held key never bunny-hops on its own.
