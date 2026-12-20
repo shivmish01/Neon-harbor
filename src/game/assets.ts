@@ -236,18 +236,54 @@ export async function loadGameAssets(onProgress: (done: number, total: number) =
   let done = 0
   const tick = () => onProgress(++done, total)
 
-  const loadOne = (url: string): Promise<THREE.Object3D> =>
-    new Promise((resolve, reject) => {
-      loader.load(
-        url,
-        (gltf) => {
-          tick()
-          resolve(gltf.scene)
-        },
-        undefined,
-        (err) => reject(new Error(`Failed to load ${url}: ${err instanceof Error ? err.message : String(err)}`))
-      )
+  // Load with a small concurrency pool + retries: firing ~90 parallel GLB
+  // requests at once makes dev servers (and flaky mobile networks) reset
+  // connections — every failed car silently fell back to the boxy placeholder
+  // sedan, which is why the streets looked like toys. 6 at a time, 3 attempts.
+  let inFlight = 0
+  const queue: Array<() => void> = []
+  const acquire = (): Promise<void> =>
+    new Promise((res) => {
+      const tryTake = () => {
+        if (inFlight < 6) {
+          inFlight++
+          res()
+        } else queue.push(tryTake)
+      }
+      tryTake()
     })
+  const release = () => {
+    inFlight--
+    queue.shift()?.()
+  }
+
+  const loadOne = (url: string): Promise<THREE.Object3D> =>
+    acquire().then(
+      () =>
+        new Promise<THREE.Object3D>((resolve, reject) => {
+          let attempts = 0
+          const go = () => {
+            attempts++
+            loader.load(
+              url,
+              (gltf) => {
+                release()
+                resolve(gltf.scene)
+              },
+              undefined,
+              (err) => {
+                if (attempts < 3) {
+                  setTimeout(go, 300 * attempts)
+                } else {
+                  release()
+                  reject(new Error(`Failed to load ${url}: ${err instanceof Error ? err.message : String(err)}`))
+                }
+              }
+            )
+          }
+          go()
+        })
+    ).finally(() => tick())
 
   const city: Record<string, CityModel> = {}
   const cars: Record<string, THREE.Object3D> = {}
@@ -590,7 +626,27 @@ export function nightPaint(m: THREE.Material, tintColor: THREE.Color | null): TH
     Every car gets the "night paint" treatment: glossy clearcoat + a soft emissive
     self-tint so body color still reads under the night sky instead of going muddy. */
 export function cloneCar(assets: GameAssets, model: string, tint?: number): THREE.Group {
-  const template = assets.cars[model] ?? assets.cars['sedan']
+  // Degrade through the detailed showroom fleet, never straight to the boxy
+  // placeholder — a missing GLB should cost variety, not style.
+  const FALLBACK = [model, 'bavaria', 'autobahn', 'muscle', 'rally', 'sedan-sports', 'sedan']
+  const key = FALLBACK.find((k) => assets.cars[k]) ?? 'sedan'
+  const template = assets.cars[key] ?? assets.cars['sedan']
+  if (!template) {
+    // Absolute last resort: nothing loaded at all — small procedural shell.
+    const g = new THREE.Group()
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 0.55, 4.2),
+      new THREE.MeshStandardMaterial({ color: tint ?? 0x8899aa, metalness: 0.6, roughness: 0.35 })
+    )
+    body.position.y = 0.55
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(1.6, 0.5, 2.0),
+      new THREE.MeshStandardMaterial({ color: 0x223344, metalness: 0.2, roughness: 0.1 })
+    )
+    cabin.position.set(0, 1.05, -0.2)
+    g.add(body, cabin)
+    return g
+  }
   const inst = template.clone(true)
   const tintColor = tint !== undefined ? new THREE.Color(tint) : null
   inst.traverse((o) => {
