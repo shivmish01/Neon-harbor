@@ -10181,6 +10181,30 @@ export class GameEngine {
         mesh.position.z += (dz / d) * (R - d)
       }
     }
+    // Stopped & crawling traffic is solid on foot too — car bodies are boxes,
+    // not suggestions. Traffic is axis-aligned by lane, so a tight AABB per
+    // car (long along its axis) covers the whole bodywork, bumpers included.
+    // Fast movers are excluded: those already shove you via the panic logic.
+    for (const t of this.traffic) {
+      if (t.zone !== this.lastZoneId) continue
+      if (t.speed > 6) continue
+      const tp = t.mesh.position
+      const hx = (t.axis === 'x' ? 2.45 : 1.15) + R
+      const hz = (t.axis === 'z' ? 2.45 : 1.15) + R
+      const tdx = mesh.position.x - tp.x
+      const tdz = mesh.position.z - tp.z
+      if (Math.abs(tdx) >= hx || Math.abs(tdz) >= hz) continue
+      // Inside the car's footprint: eject along the shallowest face
+      const pxl = tdx + hx
+      const pxr = hx - tdx
+      const pzl = tdz + hz
+      const pzr = hz - tdz
+      const m = Math.min(pxl, pxr, pzl, pzr)
+      if (m === pxl) mesh.position.x = tp.x - hx
+      else if (m === pxr) mesh.position.x = tp.x + hx
+      else if (m === pzl) mesh.position.z = tp.z - hz
+      else mesh.position.z = tp.z + hz
+    }
     // City bounds (beach ring included, sea excluded)
     const L = HALF + 36
     mesh.position.x = Math.max(-L, Math.min(L, mesh.position.x))
@@ -10546,6 +10570,17 @@ export class GameEngine {
         const aRel = (ac.along - along) * t.dir
         if (aRel > 0 && aRel < 12 && Math.abs(ac.lat - t.lane) < 4.5) blocked = true
       }
+      // Your parked car blocks the lane like any other stopped vehicle —
+      // traffic brakes and queues behind it instead of phasing through the
+      // bodywork. Uses the real footprint box, so an off-lane or diagonal
+      // park still gets respected (the narrow this.pos check above misses it).
+      if (!blocked && this.parkedCarBox) {
+        const pb = this.parkedCarBox
+        const pbAlong = t.axis === 'x' ? (pb.minX + pb.maxX) / 2 : (pb.minZ + pb.maxZ) / 2
+        const pbLat = t.axis === 'x' ? (pb.minZ + pb.maxZ) / 2 : (pb.minX + pb.maxX) / 2
+        const pRel = (pbAlong - along) * t.dir
+        if (pRel > 0 && pRel < 13 && Math.abs(pbLat - t.lane) < 4.5) blocked = true
+      }
       // Obey the signals at the central crossroads: ease to the stop line on red,
       // and treat amber as "stop unless too close to stop safely"
       let lightCap: number | null = null
@@ -10637,8 +10672,15 @@ export class GameEngine {
         const nx = dx / d
         const nz = dz / d
         const push = rr - d
-        this.pos.x += nx * push * 0.7
-        this.pos.z += nz * push * 0.7
+        if (this.onFoot) {
+          // Parked with the handbrake on: the world doesn't slide. Shoving
+          // this.pos here would drag the car body away from its parkedCarBox
+          // collider — brake the traffic car instead and let it queue.
+          t.speed = Math.min(t.speed, 1.2)
+        } else {
+          this.pos.x += nx * push * 0.7
+          this.pos.z += nz * push * 0.7
+        }
         const vDot = this.vel.x * nx + this.vel.z * nz
         if (vDot < 0) {
           const impact = -vDot
@@ -14649,6 +14691,49 @@ export class GameEngine {
         if (push > 0) {
           p.x += (dx / d) * push * dt
           p.z += (dz / d) * push * dt
+        }
+      }
+      // Your parked car is a solid box, not a soft circle — the radius-2.4
+      // ease-out above only covers the middle of the bodywork, so walkers
+      // used to ghost straight through the hood and trunk. Eject along the
+      // shallowest face of the real footprint instead.
+      const pb = this.parkedCarBox
+      if (pb && p.state === 0 && p.panicT <= 0) {
+        const m = 0.55
+        if (p.x > pb.minX - m && p.x < pb.maxX + m && p.z > pb.minZ - m && p.z < pb.maxZ + m) {
+          const pxl = p.x - (pb.minX - m)
+          const pxr = (pb.maxX + m) - p.x
+          const pzl = p.z - (pb.minZ - m)
+          const pzr = (pb.maxZ + m) - p.z
+          const mm = Math.min(pxl, pxr, pzl, pzr)
+          if (mm === pxl) p.x = pb.minX - m
+          else if (mm === pxr) p.x = pb.maxX + m
+          else if (mm === pzl) p.z = pb.minZ - m
+          else p.z = pb.maxZ + m
+        }
+      }
+      // Stopped & crawling traffic is solid too: walkers flow around a queued
+      // car's bodywork (axis-aligned footprint, ends included) instead of
+      // clipping through doors and bumpers at a red light or in a jam.
+      if (p.state === 0 && p.panicT <= 0) {
+        for (const t of this.traffic) {
+          if (t.zone !== this.lastZoneId) continue
+          if (t.speed > 5) continue
+          const tp = t.mesh.position
+          const hx = (t.axis === 'x' ? 2.45 : 1.15) + 0.5
+          const hz = (t.axis === 'z' ? 2.45 : 1.15) + 0.5
+          const tdx = p.x - tp.x
+          const tdz = p.z - tp.z
+          if (Math.abs(tdx) >= hx || Math.abs(tdz) >= hz) continue
+          const pxl = tdx + hx
+          const pxr = hx - tdx
+          const pzl = tdz + hz
+          const pzr = hz - tdz
+          const mm = Math.min(pxl, pxr, pzl, pzr)
+          if (mm === pxl) p.x = tp.x - hx
+          else if (mm === pxr) p.x = tp.x + hx
+          else if (mm === pzl) p.z = tp.z - hz
+          else p.z = tp.z + hz
         }
       }
       // Sidewalk scatter: a fast car within ~5.5m means it's OFF the road
