@@ -1682,7 +1682,9 @@ export default function App() {
             )}
             {!isTouch && toasts.length > 0 && (
               <div className="flex flex-col items-end gap-1 pointer-events-none">
-                {toasts.map((t) => (
+                {/* BayDay rule: during a chase the HUD is ONE card, not a feed —
+                    only the latest toast survives; off-chase keep latest 3. */}
+                {(hud.heatStars > 0 ? toasts.slice(-1) : toasts.slice(-3)).map((t) => (
                   <div key={t.id} className={`toast toast-feed toast-${t.kind}`}>
                     <span className="toast-tag">[{t.kind === 'cash' ? 'PAYOUT' : t.kind === 'warn' ? 'ALERT' : t.kind === 'good' ? 'HARBOR RADIO' : 'DISPATCH'}]</span>
                     <span>{t.msg}</span>
@@ -1690,17 +1692,23 @@ export default function App() {
                 ))}
               </div>
             )}
-            {/* PATROL stars — BayDay rule: wanted level only exists when you're
-                wanted. Zero heat = no panel at all, on every platform. */}
+            {/* CHASE CARD — the single source of truth while wanted (BayDay
+                rule: one clean card per topic). Stars + nearest unit + ONE
+                contextual hint; replaces the old stacked pursuit panel. */}
             {hud.heatStars > 0 && (
-            <div className={`hud-panel flex flex-col items-end gap-1 ${isTouch ? 'px-2 py-1' : ''} ${hud.heatStars > 0 ? 'border-red-500/70 shadow-[0_0_18px_rgba(255,50,80,0.4)]' : ''}`}>
+            <div className={`hud-panel flex flex-col items-end gap-1 ${isTouch ? 'px-2 py-1' : ''} border-red-500/70 shadow-[0_0_18px_rgba(255,50,80,0.4)]`}>
               <div className="flex gap-1 items-center">
                 <span className={`text-slate-400 mr-1 tracking-widest ${isTouch ? 'text-[10px]' : 'text-xs'}`}>PATROL</span>
                 {[1, 2, 3, 4, 5].map((i) => (
                   <span key={i} className={`${isTouch ? 'text-xs' : 'text-base'} ${hud.heat >= i ? 'text-red-500 drop-shadow-[0_0_6px_rgba(255,50,80,0.9)]' : 'text-slate-700'}`}>★</span>
                 ))}
               </div>
-              {hud.heatStars > 0 && !(isTouch && hud.bustedProgress > 0.08) && (
+              {hud.pursuit && !hud.busted && (
+                <div className="text-[10px] text-slate-300 font-mono">
+                  NEAREST UNIT <b className="text-white">{hud.pursuit.nearest >= 900 ? '—' : `${hud.pursuit.nearest}m`}</b>
+                </div>
+              )}
+              {!(isTouch && hud.bustedProgress > 0.08) && (
                 <div className={`nc-patrol-cap text-xs text-red-200 text-right leading-snug ${isTouch ? 'max-w-[9.5rem] text-[11px]' : 'max-w-[13rem]'}`}>
                   {hud.bustedProgress > 0.25 ? (
                     <span className="text-red-400 font-bold animate-pulse text-[13px]">
@@ -1709,6 +1717,14 @@ export default function App() {
                   ) : hud.bustedProgress > 0.08 ? (
                     <span className="text-red-400 font-bold animate-pulse text-[13px]">
                       ⚠ DON'T STOP — floor it or they'll box you in!
+                    </span>
+                  ) : hud.pursuit?.close && !hud.busted ? (
+                    <span className="text-red-300 font-black animate-pulse text-[13px]">
+                      {isTouch ? 'SAVE YOURSELF — MASH DRIFT!' : 'SAVE YOURSELF — MASH SPACE!'}
+                    </span>
+                  ) : hud.pursuit?.airUnit && !hud.busted ? (
+                    <span className="text-amber-300 font-black animate-pulse">
+                      🚁 AIR UNIT — stay fast or hide!
                     </span>
                   ) : hud.pursued ? (
                     <span className="text-amber-300 font-bold text-[13px]">
@@ -1996,31 +2012,6 @@ export default function App() {
                   PATROL UNITS FOLLOWING YOU
                 </div>
                 <div className="text-[11px] tracking-[0.35em] text-cyan-300 font-bold mt-1">SAVE YOURSELF — DO NOT STOP</div>
-              </div>
-            </div>
-          )}
-          {hud?.pursuit && !hud.busted && (
-            <div className={`pursuit-panel ${isTouch ? 'top-[7.2rem] right-2' : 'top-[19.5rem] right-4'} z-30 pointer-events-none`}>
-              <div className="pursuit-scan" />
-              <div className="px-3 py-2">
-                <div className="flex items-center gap-2">
-                  <span className="pursuit-dot" />
-                  <span className="text-[10px] tracking-[0.3em] text-red-300 font-black">PURSUIT</span>
-                  <span className="text-amber-300 text-xs font-black tracking-widest">{'★'.repeat(Math.min(5, hud.pursuit.stars))}</span>
-                </div>
-                <div className="text-[10px] text-slate-300 mt-1 font-mono">
-                  NEAREST UNIT <b className="text-white">{hud.pursuit.nearest >= 900 ? '—' : `${hud.pursuit.nearest}m`}</b>
-                </div>
-                {hud.pursuit.airUnit && (
-                  <div className="text-[10px] tracking-[0.18em] text-amber-300 font-black mt-0.5 animate-pulse">
-                    🚁 AIR UNIT — STAY FAST OR HIDE!
-                  </div>
-                )}
-                {hud.pursuit.close && (
-                  <div className="text-[10px] tracking-[0.2em] text-red-300 font-black mt-0.5 animate-pulse">
-                    {isTouch ? 'SAVE YOURSELF — MASH DRIFT!' : 'SAVE YOURSELF — MASH SPACE!'}
-                  </div>
-                )}
               </div>
             </div>
           )}
