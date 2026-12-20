@@ -2022,6 +2022,19 @@ export default function App() {
             </div>
           )}
 
+          {/* RMB aim crosshair — 4 ticks + center dot, only while aiming */}
+          {hud.aiming && (
+            <div className="absolute inset-0 z-30 pointer-events-none flex items-center justify-center">
+              <div className="relative w-7 h-7">
+                <span className="absolute left-1/2 top-0 -translate-x-1/2 w-px h-2 bg-white/90 shadow-[0_0_4px_rgba(0,0,0,0.9)]" />
+                <span className="absolute left-1/2 bottom-0 -translate-x-1/2 w-px h-2 bg-white/90 shadow-[0_0_4px_rgba(0,0,0,0.9)]" />
+                <span className="absolute top-1/2 left-0 -translate-y-1/2 h-px w-2 bg-white/90 shadow-[0_0_4px_rgba(0,0,0,0.9)]" />
+                <span className="absolute top-1/2 right-0 -translate-y-1/2 h-px w-2 bg-white/90 shadow-[0_0_4px_rgba(0,0,0,0.9)]" />
+                <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-red-400 shadow-[0_0_6px_rgba(255,60,60,0.9)]" />
+              </div>
+            </div>
+          )}
+
           {/* ARRESTED — sci-fi booking card. Auto-dismisses as the engine
               releases you at the garage; tap to skip on touch. */}
           {bustedFlash && (

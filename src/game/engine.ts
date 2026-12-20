@@ -37,6 +37,8 @@ export interface HudState {
   speedKmh: number
   /** Walking the streets (F bailed out) — touch HUD shows the F button. */
   onFoot: boolean
+  /** RMB aim mode active (desktop, on foot + gun) — HUD shows the crosshair. */
+  aiming: boolean
   cash: number
   xp: number
   level: number
@@ -8120,6 +8122,57 @@ export class GameEngine {
     el.addEventListener('pointerup', this.onPhotoPointerUp)
     el.addEventListener('pointercancel', this.onPhotoPointerUp)
     el.addEventListener('wheel', this.onPhotoWheel, { passive: false })
+    // RMB aim mode (desktop, on foot + gun)
+    el.addEventListener('mousedown', this.onAimMouseDown)
+    window.addEventListener('mouseup', this.onAimMouseUp)
+    window.addEventListener('mousemove', this.onAimMouseMove)
+    el.addEventListener('contextmenu', this.onAimContextMenu)
+    document.addEventListener('pointerlockchange', this.onAimLockChange)
+  }
+
+  /** RMB held on foot with a gun → aim mode. LMB while aiming → fire. */
+  private onAimMouseDown = (e: MouseEvent): void => {
+    if (this.attract || this.paused || this.photoMode || this.busted) return
+    if (!this.onFoot || !this.footMesh) return
+    if (e.button === 2 && this.currentWeapon().gun) {
+      this.aiming = true
+      this.aimYaw = this.footMesh.rotation.y
+      // Free mouse look while aiming — Esc/lock-loss ends the aim cleanly.
+      // requestPointerLock can reject (headless, permissions) — never let
+      // that bubble up as a page error; aim mode works without the lock too.
+      try {
+        const p = this.canvas.requestPointerLock?.() as unknown as Promise<void> | undefined
+        p?.catch?.(() => {})
+      } catch { /* lock unavailable — aim still works */ }
+    } else if (e.button === 0 && this.aiming) {
+      this.lmb = true
+      this.shoot()
+    }
+  }
+  private onAimMouseUp = (e: MouseEvent): void => {
+    if (e.button === 2) {
+      this.aiming = false
+      this.lmb = false
+      if (document.pointerLockElement) document.exitPointerLock()
+    }
+    if (e.button === 0) this.lmb = false
+  }
+  private onAimMouseMove = (e: MouseEvent): void => {
+    if (!this.aiming || !this.footMesh) return
+    const dx = e.movementX || 0
+    if (dx === 0) return
+    this.aimYaw -= dx * 0.0042
+    this.footMesh.rotation.y = this.aimYaw
+  }
+  private onAimContextMenu = (e: Event): void => {
+    if (this.onFoot) e.preventDefault()
+  }
+  private onAimLockChange = (): void => {
+    if (!document.pointerLockElement && this.aiming) {
+      // Esc dropped the lock — drop the aim too, never strand the player
+      this.aiming = false
+      this.lmb = false
+    }
   }
 
   private resize = (): void => {
@@ -9445,6 +9498,12 @@ export class GameEngine {
   private footIdlePhase = 0
   private footDodgeT = 0
   private footDodgeCd = 0
+  /** RMB aim mode (desktop, on foot + gun): hold right mouse — over-shoulder
+      camera, character faces the camera yaw, movement strafes, LMB fires.
+      Pointer lock gives free mouse look while held. Public for HUD crosshair. */
+  aiming = false
+  private aimYaw = 0
+  private lmb = false
   private footDodgeDir = new THREE.Vector3()
   private dodgeHeld = false
   // Ring-buffered persistent drift tire skidmarks (1 draw call, zero GC)
@@ -9798,6 +9857,30 @@ export class GameEngine {
       this.footPunch.setEffectiveWeight(1)
       this.footPunch.play()
     }
+    // Aim assist (touch + G fire): softly snap the muzzle onto the best target
+    // inside a generous ~35° cone — thumb aiming stays fun, not fiddly.
+    // Skipped in RMB aim mode, where the player owns the shot.
+    if (!this.aiming) {
+      let bestA = 0.62
+      let bestYaw: number | null = null
+      const consider = (tx: number, tz: number): void => {
+        const dx = tx - mesh.position.x
+        const dz = tz - mesh.position.z
+        const d = Math.hypot(dx, dz)
+        if (d < 0.01 || d > wpn.reach) return
+        const targetYaw = Math.atan2(dx, dz)
+        let da = targetYaw - mesh.rotation.y
+        while (da > Math.PI) da -= Math.PI * 2
+        while (da < -Math.PI) da += Math.PI * 2
+        const a = Math.abs(da)
+        if (a < bestA) { bestA = a; bestYaw = targetYaw }
+      }
+      for (const p of this.peds) if (p.state === 0) consider(p.x, p.z)
+      if (this.lastZoneId === 'harbor') {
+        for (const r of this.rivals) if (r.state === 'cruise') consider(r.mesh.position.x, r.mesh.position.z)
+      }
+      if (bestYaw !== null) mesh.rotation.y = bestYaw
+    }
     const fx = Math.sin(mesh.rotation.y)
     const fz = Math.cos(mesh.rotation.y)
     // Muzzle: chest height, slightly forward of the body
@@ -10055,7 +10138,7 @@ export class GameEngine {
   /** Walk the streets. Called from updateCar while onFoot. */
   private updateOnFoot(dt: number): void {
     const mesh = this.footMesh
-    if (!mesh) { this.onFoot = false; return }
+    if (!mesh) { this.onFoot = false; this.aiming = false; this.lmb = false; return }
     // Input in camera space so "up" always walks away from the camera.
     // Touch joystick feeds the analog channels (digital keys do nothing on a
     // phone) — full tilt sprints, matching BayDay's stick-to-run feel.
@@ -10144,6 +10227,12 @@ export class GameEngine {
       mesh.rotation.y += step
       yawRate = dt > 1e-4 ? step / dt : 0
     }
+    // RMB aim: the mouse owns the character's yaw — movement strafes instead
+    // of turning, so you can backpedal while keeping the muzzle on target
+    if (this.aiming) {
+      mesh.rotation.y = this.aimYaw
+      yawRate = 0
+    }
     // Buildings: same circle-vs-AABB push as the car, pedestrian radius
     const R = 0.45
     for (const b of this.buildings) {
@@ -10215,7 +10304,8 @@ export class GameEngine {
     // SMG hold-fire: G held keeps the trigger pulled
     if (this.punchCd <= 0 && this.onFoot && !this.attract && !this.paused && !this.busted) {
       const w = this.currentWeapon()
-      if (w.gun && w.auto && this.keys.has('g')) this.shoot()
+      // SMG holds the trigger on G; in RMB aim the LMB is the trigger
+      if (w.gun && ((w.auto && this.keys.has('g')) || (this.aiming && this.lmb))) this.shoot()
     }
     if (this.footMixer) {
       this.tickMixer(this.footMixer, mesh, mesh.position.x, mesh.position.z, dt)
@@ -12521,6 +12611,74 @@ export class GameEngine {
   }
 
   // =============== CAMERA / FX ===============
+  /** On-foot camera collision (BayDay's per-object cameraAvoid, our version):
+      ray from the player's head to the desired camera spot, slab-tested
+      against real buildings (small props skipped). Returns 0..1 — how far
+      along the ray the camera may sit without entering geometry. */
+  private cameraClearT(from: THREE.Vector3, to: THREE.Vector3): number {
+    let t = 1
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const dz = to.z - from.z
+    for (const b of this.buildings) {
+      const w = b.maxX - b.minX
+      const dpt = b.maxZ - b.minZ
+      if (w < 3 || dpt < 3) continue // props won't block the lens, walls will
+      const m = 0.35
+      if (Math.max(from.x, to.x) < b.minX - m || Math.min(from.x, to.x) > b.maxX + m) continue
+      if (Math.max(from.z, to.z) < b.minZ - m || Math.min(from.z, to.z) > b.maxZ + m) continue
+      const minX = b.minX - m
+      const maxX = b.maxX + m
+      const minZ = b.minZ - m
+      const maxZ = b.maxZ + m
+      const minY = 0
+      const maxY = 60
+      let t0 = 0
+      let t1 = 1
+      let ok = true
+      // X slab
+      if (Math.abs(dx) < 1e-9) { if (from.x < minX || from.x > maxX) ok = false } else {
+        let ta = (minX - from.x) / dx
+        let tb = (maxX - from.x) / dx
+        if (ta > tb) { const tmp = ta; ta = tb; tb = tmp }
+        if (ta > t0) t0 = ta
+        if (tb < t1) t1 = tb
+        if (t0 > t1) ok = false
+      }
+      // Y slab
+      if (ok) {
+        if (Math.abs(dy) < 1e-9) { if (from.y < minY || from.y > maxY) ok = false } else {
+          let ta = (minY - from.y) / dy
+          let tb = (maxY - from.y) / dy
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp }
+          if (ta > t0) t0 = ta
+          if (tb < t1) t1 = tb
+          if (t0 > t1) ok = false
+        }
+      }
+      // Z slab
+      if (ok) {
+        if (Math.abs(dz) < 1e-9) { if (from.z < minZ || from.z > maxZ) ok = false } else {
+          let ta = (minZ - from.z) / dz
+          let tb = (maxZ - from.z) / dz
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp }
+          if (ta > t0) t0 = ta
+          if (tb < t1) t1 = tb
+          if (t0 > t1) ok = false
+        }
+      }
+      if (ok && t0 > 0.02 && t0 < t) t = t0
+    }
+    return Math.max(0.1, t - 0.04)
+  }
+
+  /** Camera pull-in is instant (never clip), release is eased (no pop). */
+  private camClearT = 1
+  private trackCamClear(t: number, dt: number): void {
+    if (t < this.camClearT) this.camClearT = t
+    else this.camClearT += (t - this.camClearT) * Math.min(dt * 4, 1)
+  }
+
   private updateCamera(dt: number): void {
     if (this.attract) {
       // Cinematic orbit for the menus
@@ -12548,8 +12706,28 @@ export class GameEngine {
     if (this.onFoot) {
       this.bloomPass.strength = 0.14
       const fp = this.footMesh?.position ?? this.pos
+      const eye = fp.clone().add(new THREE.Vector3(0, 1.6, 0))
+      // RMB aim: tight over-shoulder — camera hugs the right shoulder, FOV
+      // narrows, the muzzle points where the crosshair sits (genre standard)
+      if (this.aiming) {
+        const fwd = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
+        const right = new THREE.Vector3(fwd.z, 0, -fwd.x)
+        const desired = fp.clone().addScaledVector(fwd, -2.9).addScaledVector(right, 0.95).add(new THREE.Vector3(0, 1.9, 0))
+        const t = this.cameraClearT(eye, desired)
+        this.trackCamClear(t, dt)
+        const target = eye.clone().lerp(desired, this.camClearT)
+        this.camera.position.lerp(target, 1 - Math.exp(-dt * 16))
+        const look = fp.clone().addScaledVector(fwd, 9).add(new THREE.Vector3(0, 1.45, 0))
+        this.camera.lookAt(look)
+        this.camera.fov += (50 - this.camera.fov) * Math.min(dt * 8, 1)
+        this.camera.updateProjectionMatrix()
+        return
+      }
       const back = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
-      const target = fp.clone().addScaledVector(back, -5.6).add(new THREE.Vector3(0, 3.25, 0))
+      const desired = fp.clone().addScaledVector(back, -5.6).add(new THREE.Vector3(0, 3.25, 0))
+      const t = this.cameraClearT(eye, desired)
+      this.trackCamClear(t, dt)
+      const target = eye.clone().lerp(desired, this.camClearT)
       this.camera.position.lerp(target, 1 - Math.exp(-dt * 10))
       this.camera.lookAt(fp.x, fp.y + 1.5, fp.z)
       this.camera.fov += (58 - this.camera.fov) * Math.min(dt * 5, 1)
@@ -12773,6 +12951,7 @@ export class GameEngine {
     this.hooks.onHud({
       speedKmh: Math.round(this.vel.length() * 3.6),
       onFoot: this.onFoot,
+      aiming: this.aiming,
       cash: save.cash,
       xp: save.xp,
       level: save.level,
