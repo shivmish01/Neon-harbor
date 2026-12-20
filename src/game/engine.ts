@@ -303,6 +303,14 @@ interface TrafficCar {
   /** vice steal: what this car is, so the player can jack it (N) */
   style: string
   color: number
+  /** car combat: hull hit points and crumple state —
+      0 CLEAN · 1 DENTED · 2 SMOKING · 3 BURNING · 4 WRECKED husk */
+  hp: number
+  hull: 0 | 1 | 2 | 3 | 4
+  /** smoke/fire emitter clock while hull >= 2 */
+  burnT: number
+  /** wreck countdown — the husk sits as an obstacle, then a fresh car rejoins */
+  wreckT: number
 }
 
 /** A crew boss driving their home district — roll up, press E, street duel. */
@@ -7242,7 +7250,7 @@ export class GameEngine {
       }
       g.visible = false
       this.scene.add(g)
-      this.traffic.push({ mesh: g, axis, lane, dir, speed: 0, cruise: 8 + rand() * 4, nmCooldown: 0, yieldT: 0, panicT: 0, zone: zone.id, style, color })
+      this.traffic.push({ mesh: g, axis, lane, dir, speed: 0, cruise: 8 + rand() * 4, nmCooldown: 0, yieldT: 0, panicT: 0, zone: zone.id, style, color, hp: 60, hull: 0, burnT: 0, wreckT: 0 })
     }
   }
 
@@ -10647,6 +10655,29 @@ export class GameEngine {
     for (const t of this.traffic) {
       if (t.zone !== this.lastZoneId) continue
       const p = t.mesh.position
+      // WRECKED husk: burnt shell sits in the lane as an obstacle (queues form
+      // behind it), then fades out and a factory-fresh car rejoins the circuit
+      if (t.hull === 4) {
+        t.speed = 0
+        t.wreckT -= dt
+        if (t.wreckT <= 0) {
+          t.hp = 60
+          t.hull = 0
+          t.mesh.scale.set(1, 1, 1)
+          t.mesh.rotation.z = 0
+          if (t.axis === 'x') p.x = t.dir > 0 ? -HALF - 10 : HALF + 10
+          else p.z = t.dir > 0 ? -HALF - 10 : HALF + 10
+        }
+        continue
+      }
+      // Smolder: smoking and burning hulls trail smoke/fire until they die
+      if (t.hull >= 2) {
+        t.burnT -= dt
+        if (t.burnT <= 0) {
+          t.burnT = t.hull === 3 ? 0.16 : 0.3
+          this.emitPuff(p.x, 1.15, p.z, t.hull === 3 ? 0xfb923c : 0x475569, t.hull === 3 ? 0.75 : 0.95, t.hull === 3 ? 0.5 : 1.2, t.hull === 3)
+        }
+      }
       // Player blocking ahead? (same lane, in front, close)
       const along = t.axis === 'x' ? p.x : p.z
       const playerAlong = t.axis === 'x' ? this.pos.x : this.pos.z
@@ -10698,7 +10729,7 @@ export class GameEngine {
         if (pdx * pdx + pdz * pdz < 22 * 22 && (pKmh > 80 || (this.keys.has(' ') && pKmh > 35))) t.panicT = 1.8
       }
       if (t.panicT > 0 && blocked) { blocked = false; t.yieldT = Math.max(t.yieldT, 0.8) }
-      let target = blocked ? 0 : t.cruise * (this.rushActive ? 0.45 : 1) * (t.panicT > 0 ? 1.75 : 1)
+      let target = blocked ? 0 : t.cruise * (this.rushActive ? 0.45 : 1) * (t.panicT > 0 ? 1.75 : 1) * (t.hull === 2 ? 0.55 : t.hull === 3 ? 0.3 : 1)
       if (lightCap !== null) target = Math.min(target, lightCap)
       // Car-following: never rear-end the car ahead in the same lane — queues
       // form naturally at red lights, accidents and rush-hour crawl.
@@ -10786,9 +10817,109 @@ export class GameEngine {
             // run: slow city bumps were bankrupting careful-but-bad drivers).
             if (impact > 7) { this.lastHitKmh = Math.round(impact * 3.6); this.lastHitCause = 'another car'; this.addDamage(impact * 0.3) }
             if (impact > 10 && this.heatAllowed) this.heat = Math.min(5, this.heat + 0.25)
+            // CAR COMBAT — damage flows the other way too: your front ram is a
+            // weapon, your doors are not. zone × angle decides the payout.
+            this.damageTrafficCar(t, impact, nx, nz)
           }
         }
       }
+    }
+  }
+
+  // =============== CAR COMBAT: RAM DAMAGE MODEL ===============
+  /** zone × angle ram damage. Your hull zone decides how hard YOU hit:
+      front ram ×1.5 · side ×1.0 · rear ×0.7. The ANGLE of contact decides how
+      much it hurts THEM: T-bone ×1.6 · head-on ×1.2 · rear-end ×0.8 ·
+      side-swipe ×0.6. n = contact normal from their car toward yours. */
+  private damageTrafficCar(t: TrafficCar, impact: number, nx: number, nz: number): void {
+    if (t.hull === 4) return
+    const f = Math.sin(this.heading) * nx + Math.cos(this.heading) * nz
+    const zoneMult = f < -0.7 ? 1.5 : f > 0.7 ? 0.7 : 1.0
+    const sp = this.vel.length() || 0.01
+    const ax = t.axis === 'x' ? t.dir : 0
+    const az = t.axis === 'z' ? t.dir : 0
+    const along = (this.vel.x * ax + this.vel.z * az) / sp
+    const angleMult = Math.abs(along) < 0.35 ? 1.6 : along < -0.6 ? 1.2 : along > 0.6 ? 0.8 : 0.6
+    const label = Math.abs(along) < 0.35 ? 'T-BONE' : along < -0.6 ? 'HEAD-ON' : along > 0.6 ? 'REAR-END' : 'SIDE-SWIPE'
+    this.applyTrafficDamage(t, impact * 2.2 * zoneMult * angleMult, label)
+  }
+
+  /** Hull crumple ladder: CLEAN → DENTED → SMOKING → BURNING → WRECKED.
+      Stage-ups pay through the chain; the wreck detonates. Chain blasts call
+      this too, so pile-ups chain-detonate (that is the fun). */
+  private applyTrafficDamage(t: TrafficCar, dmg: number, label: string | null): void {
+    if (t.hull === 4) return
+    const before = t.hull
+    t.hp -= dmg
+    t.hull = t.hp <= 0 ? 4 : t.hp <= 15 ? 3 : t.hp <= 30 ? 2 : t.hp <= 45 ? 1 : t.hull
+    if (t.hull <= before) return
+    t.panicT = Math.max(t.panicT, 2.2)
+    if (t.hull === 1) this.addChain(40, label ? `${label} — fender crumpled` : 'Fender crumpled')
+    else if (t.hull === 2) this.addChain(80, 'Engine smoking')
+    else if (t.hull === 3) this.addChain(120, 'Burning wreck')
+    else {
+      this.addChain(180, label ? `${label} — WRECKED` : 'WRECKED')
+      this.explodeTrafficCar(t)
+      return
+    }
+    // crumple squash reads the state from across the street
+    t.mesh.scale.y = t.hull === 1 ? 0.88 : t.hull === 2 ? 0.8 : 0.74
+    if (this.heatAllowed) this.heat = Math.min(5, this.heat + 0.12)
+  }
+
+  /** Wreck detonation: fireball + black column, husk stays as an obstacle,
+      splash damages and panics nearby cars (chains!), close player takes
+      splash too, the Patrol does not approve. */
+  private explodeTrafficCar(t: TrafficCar): void {
+    const p = t.mesh.position
+    this.synth.explosion()
+    this.shake = Math.min(this.shake + 0.9, 1.4)
+    this.slowmoT = Math.max(this.slowmoT, 0.8)
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * Math.PI * 2
+      const r = Math.random() * 2.4
+      this.emitPuff(
+        p.x + Math.cos(a) * r, 0.4 + Math.random() * 2.2, p.z + Math.sin(a) * r,
+        Math.random() > 0.4 ? 0xff7a1a : 0xffd23d, 2.0 + Math.random() * 1.5, 1.0, true
+      )
+    }
+    for (let i = 0; i < 10; i++) {
+      const a = Math.random() * Math.PI * 2
+      this.emitPuff(
+        p.x + Math.cos(a) * 1.5, 1.4 + Math.random() * 2.8, p.z + Math.sin(a) * 1.5,
+        0x1c1c20, 2.6 + Math.random() * 1.3, 2.2, false
+      )
+    }
+    t.hull = 4
+    t.wreckT = 26
+    t.speed = 0
+    t.mesh.scale.y = 0.68
+    t.mesh.rotation.z = (Math.random() > 0.5 ? 1 : -1) * 0.22
+    // Splash: 12m blast chips other hulls — pile-ups chain-detonate
+    for (const o of this.traffic) {
+      if (o === t || o.zone !== t.zone || o.hull === 4) continue
+      const odx = o.mesh.position.x - p.x
+      const odz = o.mesh.position.z - p.z
+      if (odx * odx + odz * odz < 144) {
+        o.panicT = Math.max(o.panicT, 2.5)
+        this.applyTrafficDamage(o, 26, 'CHAIN BLAST')
+      }
+    }
+    if (!this.onFoot) {
+      const pd = Math.hypot(this.pos.x - p.x, this.pos.z - p.z)
+      if (pd < 8) this.addDamage(7)
+    }
+    if (this.heatAllowed) this.heat = Math.min(5, this.heat + 0.5)
+    // Sidewalk scatter: everyone within 20m bolts
+    for (const ped of this.peds) {
+      if (ped.state !== 0) continue
+      const pdx = ped.x - p.x
+      const pdz = ped.z - p.z
+      if (pdx * pdx + pdz * pdz > 400) continue
+      ped.panicT = 3 + Math.random() * 1.5
+      ped.pausing = false
+      ped.idle?.stop()
+      ped.walk.reset().play()
     }
   }
 
@@ -11008,7 +11139,7 @@ export class GameEngine {
         g.rotation.y = dir > 0 ? 0 : Math.PI
       }
       this.scene.add(g)
-      const car: TrafficCar = { mesh: g, axis, lane, dir, speed: 0, cruise: 8 + Math.random() * 3, nmCooldown: 0, yieldT: 0, panicT: 0, zone: this.lastZoneId, style, color: style === 'taxi' ? 0xf59e0b : cols[i % cols.length] }
+      const car: TrafficCar = { mesh: g, axis, lane, dir, speed: 0, cruise: 8 + Math.random() * 3, nmCooldown: 0, yieldT: 0, panicT: 0, zone: this.lastZoneId, style, color: style === 'taxi' ? 0xf59e0b : cols[i % cols.length], hp: 60, hull: 0, burnT: 0, wreckT: 0 }
       this.traffic.push(car)
       this.rushCars.push(car)
     }
