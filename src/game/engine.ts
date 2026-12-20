@@ -208,7 +208,6 @@ const CRED_STEPS = [100, 250, 500, 900]
 
 // ---------- First-night onboarding (shown once, skippable with T) ----------
 const TUTORIAL_STEPS: { title: string; hint: string }[] = [
-  { title: 'WALK to your car — press F', hint: "You're on foot — WASD to run. Your ride is the one with the cyan glow. Press F at the door." },
   { title: 'HOLD W — accelerate', hint: 'WASD or arrow keys drive the car. Get moving!' },
   { title: 'STEER with A / D', hint: 'Tap A or D while moving to turn. Try a corner.' },
   { title: 'HOLD SHIFT — nitro boost', hint: 'Nitro recharges on its own. Use it on straights.' },
@@ -7234,7 +7233,12 @@ export class GameEngine {
     for (let k = 0; k < trafficCount; k++) {
       const style = styles[k % styles.length]
       const palette = arch.trafficColors[style] ?? [0x8d99ae]
-      const color = palette[Math.floor(rand() * palette.length)]
+      // Jitter the palette pick per car — same paint code, different car:
+      // ±7° hue drift and ±10% lightness keeps identical models from reading
+      // as copy-paste (China-street variety without new assets).
+      const cj = new THREE.Color(palette[Math.floor(rand() * palette.length)])
+      cj.offsetHSL((rand() - 0.5) * 0.02, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.2)
+      const color = cj.getHex()
       const g = this.makeTrafficCar(style, color, k)
       const axis: 'x' | 'z' = rand() > 0.5 ? 'x' : 'z'
       const laneIdx = Math.floor(rand() * (N + 1))
@@ -8042,12 +8046,12 @@ export class GameEngine {
     // 'h' horn: direct blast here (covers touchTap from the mobile HORN button);
     // the keys-set edge detect in updateCar covers held keys — hornCd dedupes.
     if (k === 'h') this.hornBlast()
-    // BayDay core loop: F bails out on foot / interacts (enter car) while walking
+    // F interacts. The CAR is the hero now — no bailing out on foot: the
+    // character lives inside the machine (pivot: car combat, not on-foot GTA).
     if (k === 'f' && !this.paused && !this.attract) {
       if (this.inHeli) this.bailHeli()
       else if (this.chute) { /* mid-air — the canopy decides when you land */ }
       else if (this.onFoot) this.footInteract()
-      else this.exitCar()
     }
     // GTA street rule: G (or 👊 on touch) attacks on foot — melee swings,
     // firearms fire a hitscan tracer instead
@@ -9491,7 +9495,6 @@ export class GameEngine {
   private footVy = 0
   private footGrounded = true
   private jumpHeld = false
-  private footHinted = false
   // Procedural animation polish state (applied to inner hero obj only — never touches collision wrap)
   private footHeroObj: THREE.Object3D | null = null
   private footBaseY = 0
@@ -9671,60 +9674,8 @@ export class GameEngine {
   }
 
   exitCar(): void {
-    if (this.onFoot || this.attract || this.paused || this.wrecked || this.busted || this.photoMode) return
-    if (!this.hooks.getSave().tutorialDone || this.onboardingActive) { this.hooks.onToast('Finish your First Night before hitting the streets on foot', 'info'); return }
-    if (this.mission) { this.hooks.onToast('Finish the job first — no walking out on a contract', 'info'); return }
-    if (this.heat > 0.5) { this.hooks.onToast('Lose the heat first — bailing now means losing your car', 'warn'); return }
-    if (this.vel.length() * 3.6 > 25) { this.hooks.onToast('Too fast to bail — slow under 25 km/h', 'info'); return }
-    this.placeFootBesideCar()
-  }
-
-  /** Shared placement: walker appears at the driver's door, car parks itself
-      (engine off, quiet underglow, DRL blades stay lit). Used by F-bail AND
-      the BayDay-style on-foot game start. */
-  private placeFootBesideCar(): void {
-    this.ensureFootMesh()
-    if (!this.footMesh) return
-    const side = new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading))
-    this.footMesh.position.copy(this.pos).addScaledVector(side, -1.6)
-    this.footMesh.position.y = this.footGroundY(this.footMesh.position.x, this.footMesh.position.z)
-    this.footMesh.rotation.y = this.heading
-    this.footMesh.visible = true
-    // Your own car becomes solid the moment you step out. Axis-aligned box that
-    // covers the rotated body, so walking into any side of it is blocked.
-    this.clearParkedCarBox()
-    {
-      const ch = Math.abs(Math.cos(this.heading))
-      const sh = Math.abs(Math.sin(this.heading))
-      const hw = 1.05 * ch + 2.35 * sh
-      const hd = 1.05 * sh + 2.35 * ch
-      const box: AABB = {
-        minX: this.pos.x - hw, maxX: this.pos.x + hw,
-        minZ: this.pos.z - hd, maxZ: this.pos.z + hd,
-      }
-      this.buildings.push(box)
-      this.parkedCarBox = box
-    }
-    this.footVel.set(0, 0, 0)
-    this.footVy = 0
-    this.footGrounded = true
-    this.footJump?.setEffectiveWeight(0)
-    this.onFoot = true
-    this.vel.set(0, 0, 0)
-    // Parked-car idle: engine off — underglow sinks to a quiet pulse, main
-    // beam dies (a parked car shouldn't whiteout the on-foot camera standing
-    // in its own hotspot), DRL blades stay lit like a real locked car
-    this.glowLight.intensity = 0.5
-    if (this.glowDisc) (this.glowDisc.material as THREE.MeshBasicMaterial).opacity = 0.1
-    this.headSpot.intensity = 0
-    this.headL.intensity = 6
-    this.headR.intensity = 6
-    if (this.footMixer && this.footIdle && this.footMove) { this.footIdle.setEffectiveWeight(1); this.footMove.setEffectiveWeight(0) }
-    if (this.driver) this.driver.visible = false
-    if (!this.footHinted) {
-      this.footHinted = true
-      this.hooks.onToast('On foot — WASD to run, SPACE to jump, G to attack, V to dodge-roll. Walk up to any car and press F to take it', 'info')
-    }
+    // Retired with the on-foot character (car-combat pivot) — never bails.
+    return
   }
 
   /** Slide back behind the wheel. */
@@ -11456,7 +11407,7 @@ export class GameEngine {
       const timer = Math.round((this.pos.distanceTo(a) / 9 + 36) * rush)
       this.mission = { kind, stage: 'scope', a, b, timer, crackT: tier.crack, name: `${tier.name} #${done + 1}`, mods, damageHits: 0 }
       this.heistTierMeta = { basePay: tier.base, heatSpike: tier.heat, onFootBreach: false }
-      this.hooks.onToast(`💰 ${tier.name.toUpperCase()} — reach the GOLD vault beacon (crack on foot for +25% bonus!)`, 'good')
+      this.hooks.onToast(`💰 ${tier.name.toUpperCase()} — reach the GOLD vault beacon and crack it!`, 'good')
     } else {
       const cps: THREE.Vector3[] = []
       let prev = this.pos.clone()
@@ -12618,7 +12569,7 @@ export class GameEngine {
         if (m.stage === 'scope') {
           m.stage = 'crack'
           this.synth.checkpoint()
-          this.hooks.onToast('💰 Vault located — hold inside the ring (or step out on foot for +25% bonus) to crack it!', 'info')
+          this.hooks.onToast('💰 Vault located — hold inside the ring to crack it!', 'info')
         } else {
           const footMul = this.heistTierMeta.onFootBreach ? 1.25 : 1
           const raw = Math.round((this.heistTierMeta.basePay + m.a.distanceTo(m.b) * 1.25 + m.timer * 7) * footMul)
@@ -13034,7 +12985,6 @@ export class GameEngine {
       const spKmh = this.vel.length() * 3.6
       const steering = this.keys.has('a') || this.keys.has('d') || this.keys.has('arrowleft') || this.keys.has('arrowright')
       const checks = [
-        !this.onFoot, // step 1: BayDay start — walk to the car and get in
         spKmh > 5,
         spKmh > 8 && steering,
         this.boosting || this.boost < 95,
@@ -13914,21 +13864,13 @@ export class GameEngine {
   /** App enables this for normal boots (not ?skipOnboard test entry). */
   setFootStart(on: boolean): void { this.footStartWanted = on }
 
-  /** First transition out of attract = game start. BayDay spawns the player
-      on the pavement, not behind the wheel: park the car, stand the walker
-      at the driver's door, let the player walk up and take it (F). Runs once
-      per engine lifetime — arrests/wrecks/tows still release you IN the car. */
+  /** Car-combat pivot: the night starts BEHIND THE WHEEL. (The old BayDay
+      on-foot spawn is gone — the character was retired, the car is the hero.) */
   private maybeFootStart(): void {
     if (this.footStartDone || !this.footStartWanted || this.attract) return
     this.footStartDone = true
     this.vel.set(0, 0, 0)
     this.resetToRoad()
-    this.placeFootBesideCar()
-    if (this.footMesh) {
-      const dir = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
-      this.camera.position.copy(this.footMesh.position.clone().addScaledVector(dir, -5.2).add(new THREE.Vector3(0, 2.8, 0)))
-      this.camera.lookAt(this.footMesh.position.x, 1.2, this.footMesh.position.z)
-    }
   }
 
   setMuted(m: boolean): void {

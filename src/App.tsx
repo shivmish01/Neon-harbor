@@ -1220,7 +1220,7 @@ export default function App() {
           <div className="mt-2 max-w-md px-4 text-center text-[10px] tracking-wider text-slate-500">
             {isTouch
               ? '🕹️ Left stick to drive · on-screen buttons for everything — 📱 phone · 🏠 homes · ⇄ weapons · F steals cars'
-              : 'WASD drive · SHIFT nitro · SPACE handbrake · F on foot · TAB weapon wheel · O phone · Y radio · U home'}
+              : 'WASD drive · SHIFT nitro · SPACE handbrake · N jack a ride · O phone · Y radio · U home'}
           </div>
           {assetsReady ? (
             <>
@@ -1537,7 +1537,7 @@ export default function App() {
                 top of the notification column, right under the minimap */}
             {isTouch && (!overlay || overlay === 'map') && (
               <div className="flex gap-2 pointer-events-auto">
-                {(hud.onFoot || hud.speedKmh < 25 || hud.fly) && <TouchBtn engine={engineRef.current} label="F" aria="Exit or enter vehicle" tap="f" small />}
+                {hud.fly && <TouchBtn engine={engineRef.current} label="F" aria="Bail out" tap="f" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label={hud.weapon?.icon ?? '👊'} aria="Attack" tap="g" small />}
                 {hud.onFoot && <TouchBtn engine={engineRef.current} label="⇄" aria="Switch weapon" tap="q" small />}
                 {hud.fly?.mode === 'heli' && (
@@ -1852,7 +1852,7 @@ export default function App() {
           {!isTouch && (
             <div className="absolute bottom-4 right-4 z-20 hud-panel text-[11px] text-slate-400 leading-relaxed">
               <b className="text-slate-200">WASD</b> drive · <b className="text-slate-200">SHIFT</b> nitro · <b className="text-slate-200">SPACE</b> handbrake · <b className="text-slate-200">R</b> unstuck<br />
-              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">F</b> on foot / enter car · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">U</b> home · <b className="text-slate-200">G</b> attack · <b className="text-slate-200">Q</b>/<b className="text-slate-200">TAB</b> weapon · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
+              <b className="text-slate-200">E</b> job board · <b className="text-slate-200">N</b> steal · <b className="text-slate-200">B</b> bullet time · <b className="text-slate-200">H</b> horn · <b className="text-slate-200">C</b> camera · <b className="text-slate-200">O</b> phone · <b className="text-slate-200">Y</b> radio · <b className="text-slate-200">U</b> home · <b className="text-slate-200">M</b> map · <b className="text-slate-200">ESC</b> menu
             </div>
           )}
 
