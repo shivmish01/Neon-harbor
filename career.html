@@ -1,11 +1,30 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Neon Harbor | Field run</title>
-<style>body{margin:4vh auto;width:min(94%,1080px);background:radial-gradient(ellipse at top left,#12304a,#050813 70%);color:#eefaff;font:16px system-ui;min-height:94vh}header,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:16px}b{letter-spacing:3px}video{width:100%;max-height:64vh;background:black;border-radius:12px}button,a{background:#132239;border:1px solid #31435a;padding:12px;color:white;border-radius:7px;font:600 14px system-ui;cursor:pointer;text-decoration:none;flex:auto}a,button.active,button:hover{background:#66f2e3;color:#06111d}p{color:#b5c9db;line-height:1.5}</style>
-<header><b>NEON HARBOR</b><div><a href="https://vary.games/">Play now ↗</a></div></header>
-<video controls muted autoplay playsinline src="Neon-Harbor-Field-Run.mp4" aria-label="Neon Harbor gameplay from build 7e2f1ea"></video>
-<nav style="margin-top:14px"></nav>
-<p>Build 7e2f1ea · Recorded in local practice with scripted inputs, test cash and alternate cameras. Menu frames are held for readability. Travel and getaway sequences are skipped.</p>
-<details><summary>Where the checkpoints start</summary><p>The West End run starts with one district owned and four Market Kings jobs complete. The defense starts with four districts and seven city files. The recording shows the final file and the resulting career screen. The Clockwork pursuit and Steel Rats victory are separate encounters.</p></details>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Neon Harbor | Garage 97</title>
+<style>
+body{background:radial-gradient(ellipse at top left,#11394b,#050812 64%);color:#eef9ff;max-width:1050px;margin:auto;padding:3vh 4vw;font:16px/1.45 system-ui;min-height:94vh}
+header,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}header{justify-content:space-between;letter-spacing:2px;color:#9efaff}
+a,button{font:700 14px system-ui;cursor:pointer;border:1px solid #315275;background:#122037;padding:11px 15px;color:white;border-radius:8px;text-decoration:none}
+header a,button:hover,button[aria-pressed=true]{color:#001522;background:#77f4ed}
+video,iframe{background:#050916;width:100%;display:block;border:0;aspect-ratio:16/9;max-height:70vh;border-radius:14px}iframe{min-height:320px}
+[hidden]{display:none}p{color:#bfd5e8;font-size:14px}footer{margin-top:22px}footer a{border:0;background:none;padding:0;color:#9ceffd}
+</style>
+<header><strong>NEON HARBOR</strong><a href="./">Play now ↗</a></header>
+<nav><button id="preview" aria-pressed="true">Career popup</button><button id="guns">Twin guns</button><button id="shot">Gunfire · ½ speed</button><button id="boss">Boss convoy</button><a href="tour.html">City tour</a></nav>
+<iframe title="Career preview" src="./?briefDemo"></iframe>
+<video hidden muted controls playsinline preload="metadata" poster="briefs/fire.jpg" src="briefs/convoy.mp4"></video>
+<p id="note">Interactive preview with sample progress. No purchases or changes to your save.</p>
+<footer><a href="field-archive.html">Previous seven-stage recording · older build</a></footer>
 <script>
-const v=document.querySelector('video'),nav=document.querySelector('nav'),chap=[["01  Survive", 0.0], ["02  Upgrade", 10.2], ["03  Reputation", 18.7], ["Street ambush", 27.8], ["Boss pursuit", 36.0], ["04  Recruit", 45.3], ["05  Conquer", 54.35], ["06  Expand", 64.45], ["07  Dominate", 71.75], ["City files", 79.4], ["Flyover", 91.5]];
-chap.forEach(([s,t],i)=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>{v.currentTime=t+.05;v.play()};nav.append(b);v.addEventListener('timeupdate',()=>b.classList.toggle('active',v.currentTime>=t&&v.currentTime<(chap[i+1]?.[1]??Infinity)))})
+const f=document.querySelector('iframe'),v=document.querySelector('video')
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+const demo=b.id==='preview'
+document.querySelectorAll('button').forEach(o=>o.setAttribute('aria-pressed',String(o===b)))
+f.hidden=!demo;v.hidden=demo
+document.querySelector('#note').textContent=demo?'Interactive preview with sample progress. No purchases or changes to your save.':'Recorded in practice with scripted controls, twin guns and a close camera. Silent footage.'
+if(demo){v.pause();return}
+const seek=()=>{v.currentTime=b.id==='shot'?6.8:b.id==='boss'?12.1:0}
+v.onloadedmetadata=null
+if(v.readyState)seek();else v.onloadedmetadata=seek
+v.playbackRate=b.id==='shot'?.5:1
+v.play().catch(()=>{})
+})
 </script></html>
