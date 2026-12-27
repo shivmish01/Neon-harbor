@@ -8,7 +8,7 @@ video,iframe{background:#050916;width:100%;display:block;border:0;aspect-ratio:1
 [hidden]{display:none}p{color:#bfd5e8;font-size:14px}footer{margin-top:22px}footer a{border:0;background:none;padding:0;color:#9ceffd}
 </style>
 <header><strong>NEON HARBOR</strong><a href="./">Play now ↗</a></header>
-<nav><button id="preview" aria-pressed="true">Career popup</button><button id="guns">Twin guns</button><button id="shot">Gunfire · ½ speed</button><button id="boss">Boss convoy</button><a href="tour.html">City tour</a></nav>
+<nav><button id="preview" aria-pressed="true">Career popup</button><button id="guns">Twin guns</button><button id="shot">Gunfire · 2× close-up</button><button id="boss">Boss convoy</button><a href="tour.html">City tour</a></nav>
 <iframe title="Career preview" src="./?briefDemo"></iframe>
 <video hidden muted controls playsinline preload="metadata" poster="briefs/fire.jpg" src="briefs/convoy.mp4"></video>
 <p id="note">Interactive preview with sample progress. No purchases or changes to your save.</p>
@@ -21,7 +21,9 @@ document.querySelectorAll('button').forEach(o=>o.setAttribute('aria-pressed',Str
 f.hidden=!demo;v.hidden=demo
 document.querySelector('#note').textContent=demo?'Interactive preview with sample progress. No purchases or changes to your save.':'Recorded in practice with scripted controls, twin guns and a close camera. Silent footage.'
 if(demo){v.pause();return}
-const seek=()=>{v.currentTime=b.id==='shot'?6.8:b.id==='boss'?12.1:0}
+const source=b.id==='shot'?'briefs/muzzle.mp4':'briefs/convoy.mp4'
+if(v.getAttribute('src')!==source)v.setAttribute('src',source)
+const seek=()=>{v.currentTime=b.id==='boss'?12.1:0}
 v.onloadedmetadata=null
 if(v.readyState)seek();else v.onloadedmetadata=seek
 v.playbackRate=b.id==='shot'?.5:1
